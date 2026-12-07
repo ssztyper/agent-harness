@@ -28,6 +28,7 @@ check that now guards it. Task details are left out on purpose.
 | A reviewer role passed a config change because its own file held a copied, stale setting | the role trusted a snapshot of the settings | roles read facts and why-notes at every start; changes proven with a lab fixture and a before/after eval (Gate B) | `role-reads-fresh-facts` eval |
 | Phone alerts arrived, but the human could not open the session or answer the question from them | scripts sent plain notifications, not sessions or questions | delegated work runs as its own session; decisions are phone questions with buttons, logged (`workers/phone/`) | `phone-decide-falls-back-to-yes-no` eval |
 | A choice card failed on the phone, and a resumed session offered to redo finished work | the app shows only approve/deny; a restarted session kept its old conversation | one yes/no card per option; tell resumed sessions the current state and re-check the task list first | `phone-decide-falls-back-to-yes-no` eval |
+| A mutation run of the guards: 83 of 138 weakenings passed every eval (a dropped `gh repo` rule, `docker push`, a refused tool marked deny, the unknown-act default in the policy table, a failed effect journaled as done) | each eval checked one example per rule, never every command a rule names | one promise table with a row per alternative, an eval per survivor, accepted survivors written down with a reason (`tools/mutate.mjs`, CI) | `guard-keeps-every-promise-in-its-table`, `mutate-finds-an-unguarded-rule` evals |
 
 ## Numbers from one week
 

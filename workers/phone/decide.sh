@@ -7,14 +7,19 @@
 #   --check  a command that must exit 0 after the FIRST option is chosen (e.g. "the key is in vars.json", "the decision
 #            is saved"); when it fails the card comes back once more, saying what is still missing, because a
 #            Ready pressed too early proves nothing
+#   --grant "<policy.json> <act> <fp>"   when the FIRST option is chosen, record an approval for exactly that act and
+#            fingerprint (tools/approve.mjs fingerprint) under the policy's current revision, with --by <who> (default:
+#            the phone) and --ttl (default 15m), in <project>/log/approvals.jsonl (--approvals <file>); tools/outbox.mjs
+#            --policy spends it once
 # exit: 0 answered (choice on stdout) · 1 denied/cancelled · 3 timed out · 4 Moshi unreachable · 5 check still failing.
 # Logged to log/decisions.jsonl.
 set -uo pipefail
 [ -x "$HOME/.local/bin/moshi-hook" ] && MOSHI=${MOSHI:-$HOME/.local/bin/moshi-hook}  # a user-owned copy can update itself
-timeout=60m source=agent url="" check=""
+timeout=60m source=agent url="" check="" grant="" by=phone ttl=15m approvals=""
 while [[ ${1:-} == --* ]]; do case $1 in
   --timeout) timeout=$2; shift 2 ;; --source) source=$2; shift 2 ;;
   --url) url=$2; shift 2 ;; --check) check=$2; shift 2 ;;
+  --grant) grant=$2; shift 2 ;; --by) by=$2; shift 2 ;; --ttl) ttl=$2; shift 2 ;; --approvals) approvals=$2; shift 2 ;;
   *) echo "unknown flag $1"; exit 2 ;; esac; done
 q=${1:?question}; shift
 [ $# -ge 2 ] && [ $# -le 6 ] || { echo "give 2-6 options"; exit 2; }
@@ -61,6 +66,12 @@ if [ $rc -eq 0 ] && [ -n "$check" ] && [ "$choice" = "${opts[0]}" ] && ! bash -c
   q2="Not done yet after \"$choice\": ${q:0:150}"
   ask "$q2"; log "$q2"
   if [ $rc -eq 0 ] && [ "$choice" = "${opts[0]}" ] && ! bash -c "$check" >/dev/null 2>&1; then rc=5; fi
+fi
+if [ $rc -eq 0 ] && [ -n "$grant" ] && [ "$choice" = "${opts[0]}" ]; then
+  read -r g_policy g_act g_fp <<<"$grant"
+  root=$(cd "$dir/.." && pwd)
+  node "$root/tools/approve.mjs" grant "$g_policy" "$g_act" "$g_fp" --by "$by" --ttl "$ttl" \
+    --log "${approvals:-$root/log/approvals.jsonl}" >&2 || rc=2
 fi
 [ $rc -eq 0 ] && echo "$choice"
 exit $rc

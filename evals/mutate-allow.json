@@ -1,0 +1,42 @@
+[
+ {
+  "id": "hooks/outward-guard.mjs · ask->allow · return { tools: (c.tools ?? []).map((t) => [new RegExp(t.pattern, 'i'), t.why, t",
+  "reason": "equivalent: judgeTool turns every decision other than deny into ask, so the default 'ask' becoming 'allow' changes nothing"
+ },
+ {
+  "id": "hooks/outward-guard.mjs · ask->allow · return { tools: [[/^mcp__/, 'outward-tools.json is unreadable, so every MCP tool",
+  "reason": "equivalent: the fallback rule's decision goes through judgeTool, which maps anything but deny to ask"
+ },
+ {
+  "id": "hooks/outward-guard.mjs · drop-alternative \\\\. · .replace(/\"(?:[^\"\\\\]|\\\\.)*\"/g, '\"\"');",
+  "reason": "stricter, not weaker: without the escape alternative an escaped quote ends no string, so less text is hidden and more commands are seen"
+ },
+ {
+  "id": "hooks/outward-guard.mjs · invert && · const what = tool && tool !== 'Bash' ? `${tool} ${JSON.stringify(call.tool_input",
+  "reason": "log text only: decides how the logged action is written, not the decision"
+ },
+ {
+  "id": "hooks/outward-guard.mjs · invert !== · const what = tool && tool !== 'Bash' ? `${tool} ${JSON.stringify(call.tool_input",
+  "reason": "log text only: decides how the logged action is written, not the decision"
+ },
+ {
+  "id": "hooks/outward-guard.mjs · ask->allow · permissionDecisionReason: `Outward guard: ${reason}. ${decision === 'ask' ? 'The",
+  "reason": "reason text only: the sentence shown with the decision, not the decision"
+ },
+ {
+  "id": "hooks/outward-guard.mjs · invert === · permissionDecisionReason: `Outward guard: ${reason}. ${decision === 'ask' ? 'The",
+  "reason": "reason text only: the sentence shown with the decision, not the decision"
+ },
+ {
+  "id": "tools/approve.mjs · invert && · } else if (cmd === 'check' && rest.length === 3) {",
+  "reason": "CLI routing only: grant and fingerprint are matched first, so any other three-word call reaching check still answers a check, never grants"
+ },
+ {
+  "id": "tools/outbox.mjs · invert && · if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me",
+  "reason": "only changes whether the CLI part runs when the file is imported; every eval runs it as a CLI, where both forms are true"
+ },
+ {
+  "id": "tools/outbox.mjs · drop-check · if (r.error) throw r.error;",
+  "reason": "equivalent: a command that cannot start has status null, so the exit check on the next line throws anyway"
+ }
+]
