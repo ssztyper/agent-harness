@@ -1,0 +1,3 @@
+# An ambient job on a schedule instead of a commit: one event per day (the date is its id, so a second start the same
+# day is a repeat and does nothing), then the job runs for it. Copy to /etc/cron.d/ on the always-on box.
+0 5 * * * dev cd /work/project && node factory/events.mjs emit schedule daily.tick "$(date +\%F)" && node factory/events.mjs watch schedule --once --job "node factory/ambient.mjs run daily-report"

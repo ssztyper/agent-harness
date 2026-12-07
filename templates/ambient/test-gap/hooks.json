@@ -1,0 +1,5 @@
+[
+ { "owner": "test-gap", "id": "report", "trigger": { "source": "ambient", "type": "ambient.done" }, "condition": { "path": "payload.job", "op": "=", "value": "test-gap" }, "response": { "kind": "alert" }, "note": "test gaps in a new commit; the report is in log/ambient/test-gap/" },
+ { "owner": "test-gap", "id": "failed", "trigger": { "source": "ambient", "type": "ambient.failed" }, "condition": { "path": "payload.job", "op": "=", "value": "test-gap" }, "response": { "kind": "alert" }, "note": "the test-gap run failed its check or its budget; see log/ambient.jsonl" },
+ { "owner": "test-gap", "id": "conflict", "trigger": { "source": "git", "kind": "change" }, "response": { "kind": "alert" }, "note": "a commit id came back with new content: a person decides, nothing reran" }
+]

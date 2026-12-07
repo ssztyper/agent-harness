@@ -1,0 +1,9 @@
+{
+  "fetch": "bash \"$JOB_DIR/fetch.sh\"",
+  "skipIf": "^Untested source files: none$",
+  "prompt": "prompt.md",
+  "model": "haiku",
+  "output": "log/ambient/test-gap/{id}.md",
+  "check": { "sections": ["Gaps", "Suggested tests"], "minWords": 15, "maxWords": 400, "links": true },
+  "budgetUsd": 0.5
+}
