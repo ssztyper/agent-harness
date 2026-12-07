@@ -25,6 +25,8 @@ macOS or Linux, Node 22+, Python 3, gh.
 - Schedules run in one place only, because two runners can share one refresh token.
 
 ## Self-improvement
+- Before a push, also run `EVAL_SHELL=dash node tools/eval.mjs evals/harness.jsonl`, because CI's `/bin/sh` is dash
+  and a case that passed under macOS sh failed there (`printf` with `\"`).
 - After every task, refusal or failed step, turn what went wrong into one rule where it would have stopped it
   (skill gate, hook, script, this file), with its reason and source, because a lesson only in `SOLUTION.md`
   is not read next time. Each new rule gets one case in `evals/harness.jsonl`.

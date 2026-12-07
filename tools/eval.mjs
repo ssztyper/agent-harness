@@ -38,7 +38,7 @@ function run(c) {
   const t0 = Date.now();
   let stdout = '', exit = 0;
   try {
-    stdout = execFileSync('/bin/sh', ['-c', c.cmd], { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+    stdout = execFileSync(process.env.EVAL_SHELL || '/bin/sh', ['-c', c.cmd], { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
   } catch (e) {
     stdout = e.stdout ?? '';
     exit = e.status ?? (e.signal ? 124 : 1);
