@@ -1,5 +1,6 @@
 {
-  "about": "Autonomy table for an agent you build. Each act: alone (runs without a human), ask (waits for an owner's yes), never (refused). Acts not listed ask. Check with: node tools/policy.mjs templates/policy.json <act> [--guessed]",
+  "about": "Autonomy table for an agent you build. Each act: alone (runs without a human), ask (waits for an owner's yes), never (refused). Acts not listed ask. Check with: node tools/policy.mjs templates/policy.json <act> [--guessed]. Bump revision whenever any level changes: approvals given under an older revision stop working (tools/approve.mjs).",
+  "revision": 1,
   "acts": {
     "read_issue":      { "level": "alone", "why": "reading changes nothing others see" },
     "comment":         { "level": "alone", "why": "an acknowledgement on the issue that asked; easy to edit or delete" },

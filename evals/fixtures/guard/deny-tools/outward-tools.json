@@ -1,0 +1,8 @@
+{
+  "_about": "Eval fixture: a table with a tool the guard must refuse, not ask about.",
+  "tools": [
+    { "pattern": "^mcp__bank__transfer", "why": "moves money", "decision": "deny" },
+    { "pattern": "^mcp__.+__send", "why": "sends something others see" }
+  ],
+  "writeHosts": []
+}

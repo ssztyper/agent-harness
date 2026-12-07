@@ -14,6 +14,8 @@ jobs:
           node-version: 22
       - name: Harness evals
         run: node tools/eval.mjs evals/harness.jsonl --out eval-report.json
+      - name: Guards are mutation-tested (each weakening must turn an eval red)
+        run: node tools/mutate.mjs --jobs 4
       - name: Decision records are valid
         run: node tools/records-check.mjs docs/decisions
       - uses: actions/upload-artifact@v4

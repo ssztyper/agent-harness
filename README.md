@@ -20,7 +20,7 @@ Every rule here exists because an agent really did the thing it now prevents:
 - it wrote a test that passed on the broken code too → **a test must fail on the base and pass with the fix**
 - it retried a payment after a timeout → **side effects run once per key, unknown outcomes are refused**
 
-[22 real failures and the rules they produced →](docs/case-studies.md)
+[24 real failures and the rules they produced →](docs/case-studies.md)
 
 ## Install (1 minute)
 
@@ -63,7 +63,7 @@ agent cannot talk its way around them or forget them.
 |---|---|
 | **Guardrails in code** | A hook asks before every push, deploy, issue or HTTP write and logs the decision; a secret only reaches the host it is bound to; a "who decides" table (alone / ask / never) is enforced by a script. |
 | **Proof, not vibes** | Every rule has an eval case, so a rule that stops working turns CI red; an agent-written test must fail on the base and pass with the fix. |
-| **Rules from real failures** | Each rule exists because an agent really did the thing it now prevents ([22 case studies](docs/case-studies.md)). |
+| **Rules from real failures** | Each rule exists because an agent really did the thing it now prevents ([24 case studies](docs/case-studies.md)). |
 | **A small software factory** | Fork a conversation into a pane, test agents black-box in a lab that only quotes what is on screen, run supporting agents (Critic, Memories) beside your main one, and `climb` to the cheapest model that still passes ([factory/](factory/)). |
 | **Work from your phone** | Delegate a task to an always-on box: the agent gets a brief with a source on every line, sends its plan as buttons, and reports progress as one live row ([workers/phone/](workers/phone/)). |
 | **Zero friction** | No npm dependencies, a one-minute install that never overwrites your files, removed by deleting the copied folders. |
@@ -82,6 +82,8 @@ pressure. This harness moves each important behaviour to the cheapest layer that
 | "Re-read the task before submitting" | hope | a Stop hook that re-fetches marked sources and blocks the stop when they changed |
 | "Did the agent's test catch the bug?" | trust | `redgreen.mjs`: fails on base on an assertion, passes with the fix, or it is rejected |
 | "Is the harness still right?" | nobody knows | `eval.mjs` + one eval case per rule, run in CI, with baseline regression checks |
+| "Would the evals notice a weaker guard?" | nobody checks | `mutate.mjs`: every weakening of a guard (a rule dropped, a decision softened, a regex narrowed) must turn an eval red in CI |
+| "The owner said yes" | any old yes counts | `approve.mjs`: a yes fits one exact act, one policy revision and 15 minutes, and is spent once by `outbox.mjs` |
 | "Learn from mistakes" | a notes file nobody reads | a gated "improve" step + a scheduled review agent that proposes rules, a human decides |
 | "Run it somewhere else" | ad-hoc SSH | a CI worker with a scoped MCP link, a planned way home, and secrets deleted after |
 
@@ -105,7 +107,7 @@ pressure. This harness moves each important behaviour to the cheapest layer that
   gate, prompt.
 - **Decisions with trade-offs:** five [decision records](docs/decisions/) with consequences on both sides,
   checked by `tools/records-check.mjs`.
-- **Learning from real failures:** [case studies](docs/case-studies.md) map twenty-two actual failures to the
+- **Learning from real failures:** [case studies](docs/case-studies.md) map twenty-four actual failures to the
   rules and checks they produced.
 - **Responsibility and security:** least privilege per worker, masked secrets, a human approves every rule change.
 
@@ -155,7 +157,9 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/eval.mjs` | Dependency-free eval runner: shell cases, checks (exit, contains, absent, regex, byte limits, JSON paths), JSON report, `--baseline` → fixed / regressed, `--repeat k` → pass only when all k runs pass (flaky cases named), behaviour vs text case count |
 | `tools/policy.mjs` | Autonomy for agents you build: a JSON table of acts → alone / ask / never; an unknown act asks and a guessed act never runs alone. Module and CLI; example in `templates/policy.json` |
 | `tools/bound-fetch.mjs` | `fetch` with secrets bound to hosts: `{{NAME}}` fills a header only for hosts listed for that name, over https, with redirects not followed; values masked in errors. `--check` answers without network |
-| `tools/outbox.mjs` | Keyed side effects: an irreversible command or function runs once per key, journaled in JSONL; a re-run skips it, and an effect whose outcome is unknown is refused, not repeated |
+| `tools/outbox.mjs` | Keyed side effects: an irreversible command or function runs once per key, journaled in JSONL; a re-run skips it, and an effect whose outcome is unknown is refused, not repeated. With `--policy <table> --act <name>` the table decides first: never is refused, ask needs a fitting approval, which is spent before the effect and named in the receipt |
+| `tools/approve.mjs` | Approvals that fit one act, key and command (a fingerprint), the policy's `revision` and a time limit (default 15 min); a bumped revision, an expiry or a second use makes it stale. `workers/phone/decide.sh --grant` records one when the owner taps yes |
+| `tools/mutate.mjs` | Mutation tests for the guards (`outward-guard`, its tool table, `policy`, the shipped policy table, `bound-fetch`, `approve`, `outbox`): each mutant weakens one thing in a throwaway copy and runs the evals that exercise that file; a mutant no eval kills fails the run, unless `evals/mutate-allow.json` names it with the reason it is harmless |
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
 | `tools/evidence-check.mjs` | Fails a task note or report whose `Shown by:` / `Seen:` cites a file that is missing or empty, or cites none |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |
@@ -165,7 +169,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `schedules/harness-review.sh` | Ambient self-improvement: weekly cron runs the evals, a read-only agent reads recent failures and proposes rules to add, merge or remove — each with an eval case; it edits nothing |
 | `factory/` | A small software factory around one focused conversation: `/split` (fork Main into a pane), `/lab` (black-box checks in an isolated tmux lab, quotes verified against the screen), `/agent` (a supporting agent such as the Critic or Memories beside Main, fed by a hook, sending nothing by itself; `keep` saves a memory to KEEP.md), `climb` (same expectations per model, keep the cheapest passing), Domain Agents and events, sealed cases behind an OS wall run on every change, `two-keys` (a version goes live only with a clean result and a person's approval for that exact fingerprint, old version saved), and `lab suggest` (the next agent from repeated friction, pointers checked; builds nothing). See [factory/README.md](factory/README.md) |
 | `templates/` | `CLAUDE.md` (project instructions where every boundary carries its reason), `policy.json`, `secret-hosts.json`, `decision-record.md`, `ROLE.md` (an agent role with startup reads of fresh facts), `SYSTEM-DIFF.md` (what changed, before/after evidence, merge danger, what was not checked) |
-| `evals/harness.jsonl` | 61 cases (47 behaviour, 14 text) covering the guard, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
+| `evals/harness.jsonl` | 81 cases (67 behaviour, 14 text) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
 
 ## Design principles
 

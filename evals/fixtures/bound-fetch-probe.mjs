@@ -28,3 +28,6 @@ await run('in-url', 'https://api.example.com/v1?key={{API_KEY}}', {});
 await run('plain-http', 'http://api.example.com/v1', auth);
 await run('redirect', 'https://api.example.com/v1', { ...auth, fakeStatus: 302 });
 await run('error-masked', 'https://api.example.com/v1', { ...auth, fakeThrow: true });
+await run('in-body', 'https://api.example.com/v1', { method: 'POST', body: 'token={{API_KEY}}' });
+await boundFetch('https://api.example.com/v1', { headers: { Authorization: 'Bearer {{API_KEY}}' } }, { hosts, env: {}, fetch: fakeFetch })
+  .then(() => console.log(`unset: sent ${sent.headers.Authorization}`), (e) => console.log(`unset: ${e.message}`));
