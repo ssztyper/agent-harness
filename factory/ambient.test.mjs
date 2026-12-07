@@ -120,5 +120,14 @@ try {
     const hook = readFileSync(join(repo, '.git', 'hooks', 'post-commit'), 'utf8');
     assert.match(hook, /on-commit/); assert.match(hook, /nohup .* &\n$/);
   });
-  console.log(`ambient test: ${n}/10 pass`);
+  t('one watcher per job: a lock left by a dead run is taken over, a live one is waited for', () => {
+    const lockTest = `process.env.EVENTS_ROOT=${JSON.stringify(root)};const {withLock}=await import(${JSON.stringify(AMBIENT)});const fs=await import('node:fs');
+fs.mkdirSync(${JSON.stringify(join(root, 'log', 'ambient-x.lock'))});fs.writeFileSync(${JSON.stringify(join(root, 'log', 'ambient-x.lock', 'pid'))},'999999');
+console.log(withLock('ambient-x',()=>'took-over'));
+fs.mkdirSync(${JSON.stringify(join(root, 'log', 'ambient-x.lock'))});fs.writeFileSync(${JSON.stringify(join(root, 'log', 'ambient-x.lock', 'pid'))},String(process.ppid));
+try{withLock('ambient-x',()=>'ran',300);console.log('ran-anyway')}catch(e){console.log('waited:',e.message.includes('too long'))}`;
+    const r = spawnSync('node', ['--input-type=module', '-e', lockTest], { encoding: 'utf8', env });
+    assert.match(r.stdout, /took-over/, r.stderr); assert.match(r.stdout, /waited: true/, r.stdout + r.stderr);
+  });
+  console.log(`ambient test: ${n}/11 pass`);
 } finally { rmSync(root, { recursive: true, force: true }); }

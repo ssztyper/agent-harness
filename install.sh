@@ -11,4 +11,5 @@ for s in gated-contract decision-record; do copy "skills/$s" ".claude/skills/$s"
 copy .claude/settings.json .claude/settings.json
 copy templates/CLAUDE.md CLAUDE.md
 grep -qs '^log/' "$dst/.gitignore" || printf 'log/\ntasks/*/CONTRACT.md\n**/RESULT.json\n**/mcp.json\n' >> "$dst/.gitignore"
+grep -qs '^jobs/\*/history.jsonl' "$dst/.gitignore" || printf 'jobs/*/history.jsonl\n' >> "$dst/.gitignore"  # runtime firings of job hooks
 echo "done: fill the TODO lines in CLAUDE.md, then run: node tools/eval.mjs evals/harness.jsonl"

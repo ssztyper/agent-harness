@@ -9,3 +9,4 @@ log/
 node_modules/
 .DS_Store
 evals/*.report.json
+jobs/*/history.jsonl

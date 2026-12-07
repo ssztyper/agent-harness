@@ -126,13 +126,32 @@ function init(job, from) {
   return 0;
 }
 
+/** One watcher per job at a time: two quick commits start two hooks, and two watchers could both read the old bookmark.
+ *  A lock folder with the holder's pid; a holder that died leaves a stale lock, which the next one takes over. */
+export function withLock(name, fn, waitMs = 600000) {
+  const dir = join(ROOT, 'log', `${name}.lock`);
+  mkdirSync(join(ROOT, 'log'), { recursive: true });
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const end = Date.now() + waitMs;
+  for (;;) {
+    try { mkdirSync(dir); writeFileSync(join(dir, 'pid'), String(process.pid)); break; } catch {
+      const pid = Number((() => { try { return readFileSync(join(dir, 'pid'), 'utf8'); } catch { return '0'; } })());
+      if (pid && !alive(pid)) { rmSync(dir, { recursive: true, force: true }); continue; }
+      if (Date.now() > end) throw new Error(`${name}: another run holds ${dir} for too long`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+  try { return fn(); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 function onCommit(repo, job) {
   const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).stdout.trim();
   const sha = git('rev-parse', 'HEAD');
   const files = git('diff-tree', '--no-commit-id', '--name-only', '-r', '--root', 'HEAD').split('\n').filter(Boolean);
   const ev = emit('git', 'commit.created', sha, { repo, files });
   console.log(`${ev.at} git commit.created ${sha.slice(0, 12)} ${ev.kind}`);
-  for (const r of watchOnce('git', `node ${JSON.stringify(SELF)} run ${job}`)) console.log(JSON.stringify(r));
+  // The watcher after the lock also picks up an event a parallel hook emitted meanwhile.
+  for (const r of withLock(`ambient-${job}`, () => watchOnce('git', `node ${JSON.stringify(SELF)} run ${job}`))) console.log(JSON.stringify(r));
   return 0;
 }
 
