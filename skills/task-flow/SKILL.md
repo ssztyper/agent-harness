@@ -1,0 +1,24 @@
+---
+name: task-flow
+description: Build a change in five stages (story, spec, plan, implement, verify) where code checks each stage before the next starts. Use when asked to build a feature or a fix bigger than one small edit. Artifacts go to tasks/<id>/.
+---
+
+# task-flow
+
+One rule: **a stage starts only when `node tools/flow-check.mjs tasks/<id> <previous stage>` prints PASS.**
+FAIL means fix that stage. INCOMPLETE means something is missing: get it, never call it done.
+
+| Stage | Read first | Writes | Gate |
+|---|---|---|---|
+| 1 story | `stages/story.md` | `STORY.md` | `flow-check <dir> story` |
+| 2 spec | `stages/spec.md` | `SPEC.md` (AC-01, AC-02, …) | `flow-check <dir> spec` |
+| 3 plan | `stages/plan.md` | `PLAN.md` (steps with ACs and Edits) | `flow-check <dir> plan` |
+| 4 implement | `stages/implement.md` | code, one step at a time | `flow-check <dir> implement --step N` first; `--done` after the last |
+| 5 verify | `stages/verify.md` | `EVIDENCE.md` | `flow-check <dir> verify` must be PASS |
+
+Start: copy `templates/task-flow/*` into `tasks/<id>/` (never over existing files) and read only the current stage's
+file from `stages/`, because the other stages are not needed yet.
+
+While a step is active, `hooks/boundary-guard.mjs` refuses edits outside that step's Edits globs.
+This skill guards building. `gated-contract` guards what leaves the machine (pushes, submissions, claims); use both
+when a built change is then sent outside.

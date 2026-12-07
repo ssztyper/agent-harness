@@ -22,6 +22,16 @@
         ]
       },
       {
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/boundary-guard.mjs",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Read|Edit|MultiEdit|Write|NotebookEdit|Bash",
         "hooks": [
           {

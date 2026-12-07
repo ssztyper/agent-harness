@@ -30,10 +30,21 @@ git clone https://github.com/ssztyper/agent-harness ~/agent-harness
 cd /path/to/your/project && node tools/eval.mjs evals/harness.jsonl   # every case should pass
 ```
 
-Then open the project in Claude Code: the hooks are active, and `/gated-contract` starts a task with gates.
+Then open the project in Claude Code: the hooks are active, `/task-flow` builds a change stage by stage, and
+`/gated-contract` guards what leaves the machine.
 Fill the `TODO` lines in the new `CLAUDE.md`. Needs Node 22+, Python 3 and Claude Code; `gh` only for the CI worker.
 Zero npm dependencies. To remove it, delete the copied folders (`hooks/ tools/ workers/ schedules/ evals/ templates/ factory/`
-and `.claude/skills/gated-contract`, `.claude/skills/decision-record`).
+and `.claude/skills/gated-contract`, `.claude/skills/decision-record`, `.claude/skills/task-flow`).
+
+### task-flow: from story to verified change, checked by code
+
+One skill, five stages: story (who, what, why) → spec (acceptance criteria `AC-01`…, one testable sentence each,
+ids never change) → plan (every AC has a step, every step names its ACs and the only files it may edit) → implement
+(one step at a time; `hooks/boundary-guard.mjs` refuses edits outside the active step) → verify (every AC has a
+result and the file that shows it). `node tools/flow-check.mjs tasks/<id> <stage>` is the gate between stages:
+PASS, FAIL, or INCOMPLETE when evidence is missing, which is never read as a pass. Only the current stage's notes
+are read, so the skill costs one short description at start. `gated-contract` guards what leaves the machine;
+`task-flow` guards building.
 
 ### See it work in 30 seconds
 
@@ -148,15 +159,18 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | Path | Role |
 |---|---|
 | `skills/gated-contract/` | The operating procedure: four gates with stop conditions, a contract file per task, worker briefs with a "Note check" (what is proven, with evidence), refusal handling, and the mandatory *improve the harness* step |
+| `skills/task-flow/` | Building in five stages (story, spec, plan, implement, verify) with a code gate between each; stage notes in `stages/` are read only when the stage starts; templates in `templates/task-flow/` |
 | `skills/decision-record/` | Writes a decision record when a human makes a binding choice; the agent proposes, only the human accepts |
 | `hooks/outward-guard.mjs` | Autonomy in code. Reads and local edits run alone; push, repo, secret, issue, deploy and HTTP writes ask; irreversible commands are refused. Parses out quoted and heredoc text so it judges what the shell runs, not what a file mentions. Every decision is logged with tokens masked |
 | `hooks/outward-tools.json` | What the guard reads besides its built-in rules: MCP tool-name patterns that ask (send, post, create, delete…) and the hosts a shell or inline-script HTTP write may reach without asking |
+| `hooks/boundary-guard.mjs` | While a task-flow step is active (or a worker has `WORKER_BOUNDARY`), an edit outside the step's `Edits:` globs is refused; the task's own folder stays writable; no active step, no effect |
 | `hooks/recheck-stop.mjs` | Before the agent stops, re-fetches every `recheck:` source of open tasks; blocks (max 3 rounds) when something changed |
-| `tools/eval.mjs` | Dependency-free eval runner: shell cases, checks (exit, contains, absent, regex, byte limits, JSON paths), JSON report, `--baseline` → fixed / regressed, `--repeat k` → pass only when all k runs pass (flaky cases named), behaviour vs text case count |
+| `tools/eval.mjs` | Dependency-free eval runner: shell cases, checks (exit, contains, absent, regex, byte limits, JSON paths), JSON report, `--baseline` → fixed / regressed, `--repeat k` → pass only when all k runs pass (flaky cases named), INCOMPLETE apart from FAIL when a case's evidence did not run (exit 3, or `incomplete_if`), exit 3 when nothing failed, behaviour vs text case count |
 | `tools/policy.mjs` | Autonomy for agents you build: a JSON table of acts → alone / ask / never; an unknown act asks and a guessed act never runs alone. Module and CLI; example in `templates/policy.json` |
 | `tools/bound-fetch.mjs` | `fetch` with secrets bound to hosts: `{{NAME}}` fills a header only for hosts listed for that name, over https, with redirects not followed; values masked in errors. `--check` answers without network |
 | `tools/outbox.mjs` | Keyed side effects: an irreversible command or function runs once per key, journaled in JSONL; a re-run skips it, and an effect whose outcome is unknown is refused, not repeated |
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
+| `tools/flow-check.mjs` | The task-flow gates: story has who/what/why; AC ids unique; every AC has a plan step and every step has ACs and Edits; `implement --step N` sets the edit boundary; verify needs a result and a cited file per AC, and a red/green log that says so. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
 | `tools/evidence-check.mjs` | Fails a task note or report whose `Shown by:` / `Seen:` cites a file that is missing or empty, or cites none |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |
 | `tools/session-text.py` | Claude Code and Codex session logs (subagents included) → plain text, for recall and audits |
