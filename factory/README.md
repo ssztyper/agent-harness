@@ -50,6 +50,23 @@ instructions (edit `agent.md` between two climbs); compare the tables and keep t
 Lab runs and supporting agents use model tokens. The lab runs as you on your machine: it is for tools you build, not
 for untrusted code.
 
+## Contracts around Main
+
+Every agent beside Main has a written contract, so nobody has to guess who may change what.
+
+| Kind | Here | Owns | Gives back | Wakes on |
+|---|---|---|---|---|
+| Main | your Claude Code session | the task and every edit | one thread of decisions | your prompt |
+| Supporting | `critic`, `memories` (`agent.sh`) | nothing; follows Main's prompts | 1-3 short findings you choose to send | Stop / UserPromptSubmit (`agent-feed.mjs`) |
+| Gatherers | `workers/phone/gather.mjs` | outside signals and history, read-only | a brief with a source on every line | a delegated task |
+| Domain Agents | `<repo>/agents/<area>/` | one area's glossary and memories (`owns:` globs) | the traps that apply, with receipts | Main touches an owned path |
+| Ambient jobs | `jobs/<job>/pipeline.json` (`ambient.mjs`) | one output file per event | a shape-checked report through the job's hooks | an event (commit, cron) |
+| Trainer | `trainer.mjs` | a candidate copy, never the live folder | a candidate and one sealed result | a person starts it |
+
+What Main loads before the first prompt is part of the contract too: `node tools/context-audit.mjs` lists memory files,
+skill and agent descriptions and every MCP server's tool definitions by size, and names the largest raw tool set;
+`--without <server>` measures the same start without it, so a replacement by one narrow command is measured, not guessed.
+
 ## Lessons that shaped it
 - Many brains, one writer: Domain Agents only advise; a collision between two of them is the human's call, and the decision goes back into each agent's memories as one dated rule with a receipt.
 - A watered-down glossary line passes every unit test; a scenario check with a judge model catches it, and a scenario is never deleted to make a check pass.
@@ -64,4 +81,6 @@ for untrusted code.
 - An agent never grades its own code: the Tester only sees screens, and quotes are checked against them.
 - A forked pane stops at the first question (an MCP approval dialog): start splits with `--strict-mcp-config`.
 - `--mcp-config` takes several values and swallows a prompt placed after it: put the prompt first.
+- A box that holds sealed cases but has no sandbox must not run an agent that changes things: `sealed.mjs doctor` says
+  so and `delegate.sh` asks it first.
 - `$TMUX` alone does not mean "the lab": session managers run the daily conversation in tmux too.
