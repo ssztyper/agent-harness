@@ -8,6 +8,8 @@
 // commit and merge that touches a Domain Agent, and says out loud when the sealed cases did NOT run, because a check
 // that silently skips looks exactly like a check that passed.
 //   node factory/sealed.mjs where                                   the sealed folder's path (never its contents)
+//   node factory/sealed.mjs doctor                                  may this machine run a changing agent? exit 3 when it
+//                                                                   holds sealed cases it cannot wall off (delegate.sh asks it)
 //   node factory/sealed.mjs off [--] <cmd...>                       run a command that cannot read, list or write it
 //   node factory/sealed.mjs off --check [--agent]                   prove the wall (and let an agent try 3 tricks)
 //   node factory/sealed.mjs run <agent> [--repo <dir>] [--candidate <dir>] [--runs 3]
@@ -36,6 +38,7 @@ export function unreachable(file) {
 
 /** argv that runs `cmd` with the sealed folder refused by the OS; null when this machine cannot enforce it. */
 export function wallArgv(dir, cmd) {
+  if (process.env.SEALED_NO_WALL === '1') return null; // pretend: what a box without a sandbox does (tests, dry runs)
   const real = existsSync(dir) ? realpathSync(dir) : dir;
   if (process.platform === 'darwin') {
     const q = JSON.stringify(real);
@@ -49,6 +52,26 @@ function off(cmd) {
   const argv = wallArgv(sealedDir(), cmd);
   if (!argv) { console.log('cannot enforce the wall on this machine (no sandbox-exec, no bwrap); run the agent in a container that does not mount the sealed folder'); return 3; }
   return spawnSync(argv[0], argv.slice(1), { stdio: 'inherit', env: { ...process.env, SEALED_OFF: '1' } }).status ?? 1;
+}
+
+/** True when a command started through the wall really runs (the sandbox tool exists and starts). */
+export function wallWorks(dir) {
+  const argv = wallArgv(dir, ['sh', '-c', 'echo alive']);
+  if (!argv) return false;
+  const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' });
+  return r.status === 0 && (r.stdout || '').includes('alive');
+}
+
+/** A machine may run an agent that changes things only when it holds no sealed cases, or can wall them off.
+ *  Without a wall the agent could read the cases it is judged by, so the box refuses (exit 3); never creates the folder. */
+function doctor(quiet) {
+  const dir = sealedDir();
+  const say = (l) => { if (!quiet) console.log(l); };
+  if (!existsSync(dir)) { say(`no sealed folder on this machine (${dir}): a changing agent may run here; sealed checks run elsewhere`); return 0; }
+  if (wallWorks(dir)) { say(`sealed folder here and the wall works: start changing agents through \`sealed.mjs off -- <cmd>\``); return 0; }
+  console.log(`sealed folder ${dir} is on a machine that cannot wall it off (no sandbox-exec, no working bwrap): ` +
+    'do not run a changing agent here. Move the folder to a machine with a wall (SEALED_DIR there), or run the agent in a container that never mounts it.');
+  return 3;
 }
 
 /** Proof of the wall: every way in is refused from inside, the same read works from outside. */
@@ -190,7 +213,7 @@ node ${JSON.stringify(SELF)} on-change --repo "$(git rev-parse --show-toplevel)"
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n, d) => { const i = a.indexOf(n); return i >= 0 ? a.splice(i, 2)[1] : d; };
   const flag = (n) => { const i = a.indexOf(n); return i >= 0 ? (a.splice(i, 1), true) : false; };
@@ -200,6 +223,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF) {
   let code = 2;
   try {
     if (cmd === 'where') { console.log(sealedDir()); code = 0; }
+    else if (cmd === 'doctor') code = doctor(flag('--quiet'));
     else if (cmd === 'off') {
       if (flag('--check')) code = offCheck(flag('--agent'));
       else { if (a[0] === '--') a.shift(); code = a.length ? off(a) : (console.log('usage: sealed.mjs off [--] <cmd...>'), 2); }
@@ -208,7 +232,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF) {
     else if (cmd === 'eval' && a[0]) { const subject = opt('--subject'); code = runEval(a[0], runs, subject); }
     else if (cmd === 'install-hook') code = installHook(repo);
     else if (cmd === 'on-change') code = await onChange(repo, runs);
-    else console.log('usage: sealed.mjs where|off|run|eval|install-hook|on-change (see the header of this file)');
+    else console.log('usage: sealed.mjs where|doctor|off|run|eval|install-hook|on-change (see the header of this file)');
   } catch (e) { console.log(`sealed: ${e.message}`); }
   process.exitCode = code;
 }

@@ -98,6 +98,20 @@ try {
     assert.equal(c.status, 0, 'the hook never blocks or undoes a commit');
     assert.match(readFileSync(join(repo, '.git', 'sealed-last.txt'), 'utf8'), /pay: the sealed cases did NOT run/);
   });
+  await t('a machine that holds sealed cases but cannot wall them off refuses changing agents; delegate.sh asks it', () => {
+    assert.equal(node(SEALED, ['doctor'], { SEALED_DIR: join(tmp, 'none-here'), SEALED_NO_WALL: '1' }).code, 0, 'no folder here: fine');
+    assert.equal(existsSync(join(tmp, 'none-here')), false, 'doctor never creates the folder');
+    const r = node(SEALED, ['doctor'], { SEALED_NO_WALL: '1' });
+    assert.equal(r.code, 3); assert.match(r.out, /cannot wall it off/);
+    const root = join(tmp, 'box'); mkdirSync(join(root, 'workers', 'phone'), { recursive: true }); mkdirSync(join(root, 'factory'));
+    for (const f of ['sealed.mjs', 'two-keys.mjs', 'domain-brief.mjs']) writeFileSync(join(root, 'factory', f), readFileSync(join(here, f)));
+    writeFileSync(join(root, 'workers', 'phone', 'delegate.sh'), readFileSync(join(here, '..', 'workers', 'phone', 'delegate.sh')));
+    const fake = join(tmp, 'bin'); mkdirSync(fake);
+    writeFileSync(join(fake, 'agent-deck'), `#!/bin/sh\necho launched >> ${join(tmp, 'launched')}\n`); chmodSync(join(fake, 'agent-deck'), 0o755);
+    const d = spawnSync('bash', [join(root, 'workers', 'phone', 'delegate.sh'), '--no-gather', 'fix-it', 'do x'],
+      { encoding: 'utf8', env: { ...env, SEALED_NO_WALL: '1', SEALED_PROJECT: root, PATH: `${fake}:${process.env.PATH}`, MOSHI: 'true' } });
+    assert.equal(d.status, 3, d.stdout + d.stderr); assert.equal(existsSync(join(tmp, 'launched')), false, 'no agent started');
+  });
   await t('the OS wall: read, list, copy and write refused inside, the read works outside', () => {
     const r = node(SEALED, ['off', '--check']);
     if (r.code === 3) { console.log('   (skipped: this machine cannot enforce the wall)'); return; }

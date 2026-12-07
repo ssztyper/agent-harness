@@ -7,7 +7,7 @@
 //   --from    record files (default $LAB_SUGGEST_FROM or the list below); `*` matches inside one path segment
 //   --answer  read the model's JSON from a file instead of calling it (replays and tests)
 // Writes log/lab-reports/suggest-<date>.md and prints its path.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answer, globToRegExp } from './domain-brief.mjs';
@@ -109,4 +109,4 @@ export function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

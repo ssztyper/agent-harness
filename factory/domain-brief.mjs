@@ -12,7 +12,7 @@
 //            node factory/domain-brief.mjs which <path>...       (which agents own these paths; no model call)
 //            node factory/domain-brief.mjs reset <session>       (brief again in that session)
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -243,7 +243,7 @@ function cli(cmd, args) {
   return 2;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...args] = process.argv.slice(2);
   if (cmd) process.exitCode = await cli(cmd, args);
   else await hook().catch((e) => logLine({ error: `hook: ${e.message}` }));

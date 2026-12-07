@@ -10,7 +10,7 @@
 //         runs the command once per key and prints its stdout; a repeat prints nothing to stdout, notes
 //         the skip on stderr and exits 0. Exit 5 when the key's outcome is unknown, 2 on bad input.
 // One runner per journal at a time.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,7 @@ export async function once(journal, key, fn) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const sep = args.indexOf('--');
   const [journal, key] = args;

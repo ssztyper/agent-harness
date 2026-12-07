@@ -8,7 +8,7 @@
 //         values come from process.env (or opts.env); secret values are masked in every error.
 // cli:    node tools/bound-fetch.mjs --check <NAME> <url> --hosts <secret-hosts.json>
 //         answers without network: exit 0 when NAME may go to that host, 3 when it is refused, 2 bad input.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const REF = /\{\{([A-Z0-9_]+)\}\}/g;
@@ -68,7 +68,7 @@ export async function boundFetch(url, init = {}, opts = {}) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const at = args.indexOf('--check');
   const hostsAt = args.indexOf('--hosts');

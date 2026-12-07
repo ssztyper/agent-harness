@@ -6,7 +6,7 @@
 //   node factory/domain-check.mjs [agent] [--repo <dir>] [--judge sonnet] [--runs k]
 //   node factory/domain-check.mjs install-hook --repo <dir>   (pre-commit: runs the check only when staged files touch agents/)
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +100,6 @@ exec node ${JSON.stringify(self)} --repo "$(git rev-parse --show-toplevel)"
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   process.exitCode = cmd === 'install-hook' ? installHook() : await main();
 }

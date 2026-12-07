@@ -15,6 +15,10 @@ while [[ ${1:-} == --* ]]; do case $1 in --gather) gather=1; shift ;; --no-gathe
 name=${1:?name}; task=${2:?task}
 [[ $name =~ ^[a-z0-9-]{2,30}$ ]] || { echo "name: 2-30 of a-z 0-9 -"; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
+# The delegated agent changes things: it must not run beside sealed cases it could read (factory/sealed.mjs doctor).
+if [ -f "$root/factory/sealed.mjs" ]; then
+  node "$root/factory/sealed.mjs" doctor --quiet || { echo "not delegated: this box holds sealed cases it cannot wall off"; exit 3; }
+fi
 context=""
 if [ "$gather" = 1 ]; then
   tmp=$(mktemp); err=$(mktemp)

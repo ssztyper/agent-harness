@@ -8,7 +8,7 @@
 //         → { decision: 'ask', reason: '...' }
 // cli:    node tools/policy.mjs <policy.json> <act> [--guessed]
 //         prints the decision on stdout and the reason on stderr; exit 0 alone, 3 ask, 4 never, 2 bad input.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const LEVELS = ['alone', 'ask', 'never'];
@@ -33,7 +33,7 @@ export function gate(policy, act, { guessed = false } = {}) {
   return { decision: rule.level, reason: rule.why };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const [file, act] = args.filter((a) => !a.startsWith('--'));
   if (!file || !act) {
