@@ -3,8 +3,10 @@
 // about to touch a file that an agents/<name>/agent.md owns ("owns:" globs, relative to the folder that holds agents/),
 // that Domain Agent runs once, headless, on its small model with no tools, and its brief (at most five lines of traps
 // with references, or "nothing relevant") is added to Main's context. It never blocks the call, and it briefs each
-// agent once per Main session (log/domain/<session>.json). Any repo with an agents/ folder is picked up: the nearest
-// agents/ above the touched file wins.
+// agent once per Main session (log/domain/<session>.json). As a hook it loads agents/ folders only inside the project
+// (CLAUDE_PROJECT_DIR): a file outside the project, or an agents/ folder above it, is skipped, because an agent.md
+// in a parent or a cloned repo is text anyone could have written, and it would run a model on Main's prompt.
+// By hand (which, ask) any repo with an agents/ folder is picked up: the nearest agents/ above the file wins.
 //   hook:   node factory/domain-brief.mjs                       (stdin: the hook's JSON)
 //   by hand: node factory/domain-brief.mjs ask <agent> "<change>" [--repo <dir>]
 //            node factory/domain-brief.mjs consult "<feature>" [--repo <dir>]   (every agent at once, side by side)
@@ -14,7 +16,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PROJECT = process.env.CLAUDE_PROJECT_DIR || resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,19 +55,27 @@ export function globToRegExp(glob) {
   return new RegExp(`^${re}$`);
 }
 
-/** The agents of the nearest folder above `file` that holds agents/<name>/agent.md files. */
-function agentsAbove(file) {
-  for (let dir = dirname(file); ; dir = dirname(dir)) {
+const realOr = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const within = (base, p) => { const r = relative(base, p); return !r.startsWith('..') && !isAbsolute(r); };
+
+/** The agents of the nearest folder above `file` that holds agents/<name>/agent.md files; with `project`, only
+ *  folders inside it are looked at, and a file outside it has none. */
+function agentsAbove(file, project) {
+  const top = project ? realOr(project) : null;
+  let dir = dirname(file);
+  if (top) { dir = realOr(dirname(file)); if (!within(top, dir)) return []; }
+  for (; ; dir = dirname(dir)) {
     const agents = agentsOf(dir);
     if (agents.length) return agents;
-    if (dirname(dir) === dir) return [];
+    if (dirname(dir) === dir || dir === top) return [];
   }
 }
 
-/** Every Domain Agent that owns `file` (absolute), with the path relative to its repo. */
-export function owners(file) {
-  return agentsAbove(file).flatMap((a) => {
-    const rel = relative(a.root, file).split(sep).join('/');
+/** Every Domain Agent that owns `file` (absolute), with the path relative to its repo; `project` as in agentsAbove. */
+export function owners(file, project = null) {
+  const target = project ? join(realOr(dirname(file)), basename(file)) : file;
+  return agentsAbove(target, project).flatMap((a) => {
+    const rel = relative(a.root, target).split(sep).join('/');
     if (rel.startsWith('..') || rel.startsWith('agents/')) return [];
     return a.owns.some((g) => globToRegExp(g).test(rel)) ? [{ ...a, rel }] : [];
   });
@@ -152,7 +162,7 @@ async function hook() {
   try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { return; }
   const cwd = input.cwd || process.cwd();
   const found = new Map();
-  for (const p of pathsOf(input.tool_name, input.tool_input, cwd)) for (const o of owners(p)) if (!found.has(`${o.root}::${o.name}`)) found.set(`${o.root}::${o.name}`, o);
+  for (const p of pathsOf(input.tool_name, input.tool_input, cwd)) for (const o of owners(p, PROJECT)) if (!found.has(`${o.root}::${o.name}`)) found.set(`${o.root}::${o.name}`, o);
   if (!found.size) return;
   const recFile = record(input.session_id);
   const done = readJson(recFile, {});

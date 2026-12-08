@@ -7,14 +7,20 @@
 // Wired in .claude/settings.json → hooks → Stop. Input: JSON on stdin (session_id, stop_hook_active).
 // Pass: print nothing, exit 0. Block: print {"decision":"block","reason":"…"}, exit 0.
 // Guard: after 3 blocks in one session it lets the agent stop; a source it cannot fetch never blocks.
+// Only hosts listed in recheck-hosts.json next to this file are fetched (a contract line is text anyone can write, and
+// a GET to any host can carry data out); other urls are skipped. The block counter lives in log/recheck-stop/ under the
+// project, which protect-guard.mjs keeps agents from writing (a counter in $TMPDIR was an off-switch any shell had).
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 
 const MAX_BLOCKS = 3;
-const root = resolve(new URL('..', import.meta.url).pathname);
+const root = resolve(process.env.CLAUDE_PROJECT_DIR || new URL('..', import.meta.url).pathname);
+const hosts = (() => {
+  try { return JSON.parse(readFileSync(new URL('./recheck-hosts.json', import.meta.url), 'utf8')).hosts ?? []; } catch { return []; }
+})();
+const listed = (url) => { try { return hosts.includes(new URL(url).hostname.toLowerCase()); } catch { return false; } };
 const input = (() => {
   try {
     return JSON.parse(readFileSync(0, 'utf8') || '{}');
@@ -24,7 +30,8 @@ const input = (() => {
 })();
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 
-const roundsFile = join(tmpdir(), `recheck-stop-${sha(String(input.session_id ?? 'none'))}`);
+const roundsDir = join(root, 'log', 'recheck-stop');
+const roundsFile = join(roundsDir, sha(String(input.session_id ?? 'none')));
 const rounds = existsSync(roundsFile) ? Number(readFileSync(roundsFile, 'utf8')) || 0 : 0;
 if (rounds >= MAX_BLOCKS) process.exit(0);
 
@@ -45,9 +52,10 @@ for (const code of existsSync(tasks) ? readdirSync(tasks) : []) {
   const text = readFileSync(contract, 'utf8');
   if (/Status:\s*closed/i.test(text)) continue;
   for (const [, url] of text.matchAll(/^recheck:\s*(https?:\/\/\S+)/gim)) {
+    if (!listed(url)) continue;
     let body;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' });
       if (!res.ok) continue;
       body = await res.text();
     } catch {
@@ -66,6 +74,7 @@ for (const code of existsSync(tasks) ? readdirSync(tasks) : []) {
 }
 
 if (!changes.length) process.exit(0);
+mkdirSync(roundsDir, { recursive: true });
 writeFileSync(roundsFile, String(rounds + 1));
 console.log(JSON.stringify({
   decision: 'block',

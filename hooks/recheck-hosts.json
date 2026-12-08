@@ -1,0 +1,4 @@
+{
+  "_about": "Read by recheck-stop.mjs: the only hosts whose `recheck: <url>` lines it fetches. A human adds a host here (the file is protected from agents). Hostnames only, lower case.",
+  "hosts": []
+}
