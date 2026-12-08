@@ -2,32 +2,59 @@ name: ci-worker
 on: workflow_dispatch
 permissions:
   contents: read
+# Actions are pinned to full commit SHAs and Claude Code to an exact version: a moved tag or a new release is new code
+# that would run with the worker's token.
 jobs:
   worker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code
-      - name: Write MCP config (the link stays a secret)
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: Write MCP config outside the workspace (the link stays a secret)
         env:
           MCP_URL: ${{ secrets.MCP_URL }}
         run: |
-          node -e 'require("fs").writeFileSync("mcp.json", JSON.stringify({mcpServers:{worker:{type:"http",url:process.env.MCP_URL}}}))'
+          node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP + "/mcp.json", JSON.stringify({mcpServers:{worker:{type:"http",url:process.env.MCP_URL}}}), { mode: 0o600 })'
       - name: Run worker
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          claude -p "$(cat BRIEF.md)" --mcp-config mcp.json --strict-mcp-config \
-            --allowedTools "mcp__worker" "Read" "Write" "ListMcpResourcesTool" "ReadMcpResourceTool" "Bash(hostname)" \
-            --output-format stream-json --verbose > worker.jsonl 2> worker.err || echo "claude exit $?"
-          rm -f mcp.json
-          ls -la
-      - uses: actions/upload-artifact@v4
+          claude -p "$(cat BRIEF.md)" --mcp-config "$RUNNER_TEMP/mcp.json" --strict-mcp-config \
+            --allowedTools "mcp__worker" "Read(./**)" "Write(./**)" "ListMcpResourcesTool" "ReadMcpResourceTool" "Bash(hostname)" \
+            --output-format stream-json --verbose > worker.jsonl 2> worker.err
+      - name: Remove MCP config
+        if: always()
+        run: rm -f "$RUNNER_TEMP/mcp.json"
+      # Nothing leaves the runner that holds a secret: the raw value, URL-encoded or base64. A hit fails the job and
+      # nothing is uploaded.
+      - name: Scan the result for secret values
+        id: scan
+        if: always()
+        env:
+          MCP_URL: ${{ secrets.MCP_URL }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const forms = [process.env.MCP_URL, process.env.CLAUDE_CODE_OAUTH_TOKEN].filter(Boolean)
+              .flatMap((v) => [v, encodeURIComponent(v), Buffer.from(v).toString("base64").replace(/=+$/, ""), Buffer.from(v).toString("base64url")]);
+            let bad = 0;
+            for (const f of ["RESULT.json", "NOTE.md", "worker.jsonl", "worker.err"]) {
+              if (!fs.existsSync(f)) continue;
+              const t = fs.readFileSync(f, "utf8");
+              if (forms.some((v) => t.includes(v))) { console.log(`secret value found in ${f}`); bad++; }
+            }
+            process.exit(bad ? 1 : 0);
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.scan.outcome == 'success'
         with:
           name: result
           path: |
