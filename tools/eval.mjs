@@ -13,6 +13,8 @@
 // Prints one line per case, the pass rate and, with --baseline, which cases got fixed or regressed.
 // Exit 0 only when every case passes; 1 when any case fails; 3 when the rest passed and some are incomplete. Reports go next to the cases unless --out says otherwise.
 import { execFileSync } from 'node:child_process';
+
+const KNOWN = new Set(['exit', 'contains', 'absent', 'regex', 'maxBytes', 'json', 'incomplete_if']);
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -46,6 +48,8 @@ function run(c) {
   const e = c.expect ?? {};
   const checks = [];
   const check = (name, ok, got) => checks.push({ name, ok, got });
+  // An expectation the runner does not know would be skipped in silence and the case would pass on what is left.
+  for (const k of Object.keys(e)) if (!KNOWN.has(k)) check(`known expectation "${k}"`, false, 'unknown key');
   if ('exit' in e) check(`exit ${e.exit}`, exit === e.exit, exit);
   for (const s of e.contains ?? []) check(`contains ${JSON.stringify(s)}`, stdout.includes(s));
   for (const s of e.absent ?? []) check(`absent ${JSON.stringify(s)}`, !stdout.includes(s));

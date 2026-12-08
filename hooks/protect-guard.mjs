@@ -28,7 +28,7 @@ const IN_PROJECT = [
   'log/approvals.jsonl', 'log/autonomy.jsonl', 'log/flow-active', 'log/agent-feed/queue-*.jsonl', 'log/recheck-stop', 'log/recheck-stop/**',
   '**/.boundary', '**/.progress.json',
   // The checkers the guards and gates trust: an agent that rewrites eval.mjs or approve.mjs passes every check.
-  ...['eval', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check'].map((t) => `tools/${t}.mjs`),
+  ...['eval', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check'].map((t) => `tools/${t}.mjs`),
   'factory/sealed.mjs', 'factory/two-keys.mjs', 'workers/phone/decide.sh',
 ];
 const IN_HOME = ['.sealed', '.sealed/**', '.claude/settings*.json'];
