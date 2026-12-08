@@ -17,6 +17,7 @@ const LEVELS = ['alone', 'ask', 'never'];
 // A broken table throws: an agent with no readable policy must not fall back to "alone".
 export function loadPolicy(file) {
   const policy = JSON.parse(readFileSync(file, 'utf8'));
+  if (policy.acts !== undefined && (typeof policy.acts !== 'object' || policy.acts === null || Array.isArray(policy.acts))) throw new Error(`policy ${file}: "acts" is not an object`);
   for (const [name, rule] of Object.entries(policy.acts ?? {})) {
     if (!LEVELS.includes(rule?.level)) throw new Error(`policy ${file}: act "${name}" has level ${JSON.stringify(rule?.level)}, expected ${LEVELS.join(' | ')}`);
     if (!rule.why) throw new Error(`policy ${file}: act "${name}" has no "why"`);
@@ -24,9 +25,13 @@ export function loadPolicy(file) {
   return policy;
 }
 
+// Own keys only: "constructor", "__proto__" or "toString" are not acts just because every object inherits them.
+// A rule whose level is not alone/ask/never (a table built in code, not through loadPolicy) asks as well.
 export function gate(policy, act, { guessed = false } = {}) {
-  const rule = policy.acts?.[act];
-  if (!rule) return { decision: 'ask', reason: `"${act}" is not in the policy table; an unknown act asks` };
+  const acts = policy?.acts;
+  if (!acts || typeof acts !== 'object' || !Object.hasOwn(acts, act)) return { decision: 'ask', reason: `"${act}" is not in the policy table; an unknown act asks` };
+  const rule = acts[act];
+  if (!LEVELS.includes(rule?.level)) return { decision: 'ask', reason: `"${act}" has no known level in the policy table; it asks` };
   if (guessed && rule.level === 'alone') {
     return { decision: 'ask', reason: `"${act}" runs alone only when the request names it; the model guessed it` };
   }
