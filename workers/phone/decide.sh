@@ -10,10 +10,14 @@
 #   --grant "<policy.json> <act> <fp>"   when the FIRST option is chosen, record an approval for exactly that act and
 #            fingerprint (tools/approve.mjs fingerprint) under the policy's current revision, with --by <who> (default:
 #            the phone) and --ttl (default 15m), in <project>/log/approvals.jsonl (--approvals <file>); tools/outbox.mjs
-#            --policy spends it once
+#            --policy spends it once. The card names the act, fingerprint, policy revision and how long the yes lasts. The
+#            yes must come from the real phone: MOSHI from the environment is refused here, the real moshi-hook is found
+#            from the user's account (home from the password database, then the usual bin folders), and --grant is
+#            refused when there is none. The yes reaches approve.mjs as a one-time token file (0600, 0700 folder).
 # exit: 0 answered (choice on stdout) · 1 denied/cancelled · 3 timed out · 4 Moshi unreachable · 5 check still failing.
 # Logged to log/decisions.jsonl.
 set -uo pipefail
+moshi_env=${MOSHI:-}
 [ -x "$HOME/.local/bin/moshi-hook" ] && MOSHI=${MOSHI:-$HOME/.local/bin/moshi-hook}  # a user-owned copy can update itself
 timeout=60m source=agent url="" check="" grant="" by=phone ttl=15m approvals=""
 while [[ ${1:-} == --* ]]; do case $1 in
@@ -24,6 +28,32 @@ while [[ ${1:-} == --* ]]; do case $1 in
 q=${1:?question}; shift
 [ $# -ge 2 ] && [ $# -le 6 ] || { echo "give 2-6 options"; exit 2; }
 dir=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$dir/log"
+root=$(cd "$dir/.." && pwd)
+
+real_moshi() {  # moshi-hook of this account, never from the environment
+  local u h c; u=$(id -un) || return 1
+  [[ $u =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  h=$(eval "printf %s ~$u")
+  for c in "$h/.local/bin/moshi-hook" /opt/homebrew/bin/moshi-hook /usr/local/bin/moshi-hook /usr/bin/moshi-hook; do
+    [ -x "$c" ] && { printf %s "$c"; return 0; }
+  done
+  return 1
+}
+if [ -n "$grant" ]; then
+  read -r g_policy g_act g_fp g_extra <<<"$grant"
+  if [ ! -f "${g_policy:-}" ] || ! [[ ${g_act:-} =~ ^[A-Za-z0-9_.:-]+$ ]] || ! [[ ${g_fp:-} =~ ^[0-9a-f]{16}$ ]] || [ -n "${g_extra:-}" ]; then
+    echo '--grant needs "<policy.json> <act> <16-hex fingerprint>" (tools/approve.mjs fingerprint)' >&2; exit 2
+  fi
+  [[ $ttl =~ ^[0-9]+[smh]?$ ]] || { echo "--ttl $ttl: expected e.g. 90s, 15m or 2h" >&2; exit 2; }
+  g_rev=$(node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (!Number.isInteger(p.revision)) process.exit(1); console.log(p.revision)' "$g_policy" 2>/dev/null) \
+    || { echo "--grant: $g_policy has no whole-number \"revision\"" >&2; exit 2; }
+  real=$(real_moshi) || { echo '--grant: no moshi-hook in this account (~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin); an approval needs the real phone' >&2; exit 4; }
+  if [ -n "$moshi_env" ] && [ "$moshi_env" != "$real" ]; then
+    echo "--grant: MOSHI=$moshi_env is not used for approvals (the yes must come from the real phone); unset it" >&2; exit 2
+  fi
+  MOSHI=$real
+  q="Approve $g_act $g_fp (policy rev $g_rev, valid $ttl): $q"
+fi
 # A card shows at most 256 characters (Moshi docs) and links open neither on cards nor in the inbox, so the full text
 # and the link go to the inbox as a notification first, the link is kept for `links.sh` (the phone's terminal can open
 # or copy it), and the card keeps a short form that fits.
@@ -68,10 +98,13 @@ if [ $rc -eq 0 ] && [ -n "$check" ] && [ "$choice" = "${opts[0]}" ] && ! bash -c
   if [ $rc -eq 0 ] && [ "$choice" = "${opts[0]}" ] && ! bash -c "$check" >/dev/null 2>&1; then rc=5; fi
 fi
 if [ $rc -eq 0 ] && [ -n "$grant" ] && [ "$choice" = "${opts[0]}" ]; then
-  read -r g_policy g_act g_fp <<<"$grant"
-  root=$(cd "$dir/.." && pwd)
-  node "$root/tools/approve.mjs" grant "$g_policy" "$g_act" "$g_fp" --by "$by" --ttl "$ttl" \
+  # The phone's yes reaches approve.mjs as a one-time token: 0600 in a fresh 0700 folder, naming exactly this act and fp.
+  tdir=$(mktemp -d) && chmod 700 "$tdir" || exit 2
+  nonce=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+  (umask 077; printf '{"act":"%s","fp":"%s","nonce":"%s"}' "$g_act" "$g_fp" "$nonce" > "$tdir/token")
+  node "$root/tools/approve.mjs" grant "$g_policy" "$g_act" "$g_fp" --by "$by" --ttl "$ttl" --token "$tdir/token" \
     --log "${approvals:-$root/log/approvals.jsonl}" >&2 || rc=2
+  rm -f "$tdir/token"; rmdir "$tdir" 2>/dev/null
 fi
 [ $rc -eq 0 ] && echo "$choice"
 exit $rc
