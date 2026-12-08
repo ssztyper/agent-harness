@@ -1,23 +1,11 @@
 [
  {
-  "id": "hooks/outward-guard.mjs · ask->allow · return { tools: (c.tools ?? []).map((t) => [new RegExp(t.pattern, 'i'), t.why, t",
+  "id": "hooks/outward-guard.mjs · ask->allow · tools: (c.tools ?? []).map((t) => [new RegExp(t.pattern, 'i'), t.why, t.decision",
   "reason": "equivalent: judgeTool turns every decision other than deny into ask, so the default 'ask' becoming 'allow' changes nothing"
  },
  {
   "id": "hooks/outward-guard.mjs · ask->allow · return { tools: [[/^mcp__/, 'outward-tools.json is unreadable, so every MCP tool",
   "reason": "equivalent: the fallback rule's decision goes through judgeTool, which maps anything but deny to ask"
- },
- {
-  "id": "hooks/outward-guard.mjs · drop-alternative \\\\. · .replace(/\"(?:[^\"\\\\]|\\\\.)*\"/g, '\"\"');",
-  "reason": "stricter, not weaker: without the escape alternative an escaped quote ends no string, so less text is hidden and more commands are seen"
- },
- {
-  "id": "hooks/outward-guard.mjs · invert && · const what = tool && tool !== 'Bash' ? `${tool} ${JSON.stringify(call.tool_input",
-  "reason": "log text only: decides how the logged action is written, not the decision"
- },
- {
-  "id": "hooks/outward-guard.mjs · invert !== · const what = tool && tool !== 'Bash' ? `${tool} ${JSON.stringify(call.tool_input",
-  "reason": "log text only: decides how the logged action is written, not the decision"
  },
  {
   "id": "hooks/outward-guard.mjs · ask->allow · permissionDecisionReason: `Outward guard: ${reason}. ${decision === 'ask' ? 'The",
