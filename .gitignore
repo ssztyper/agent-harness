@@ -6,6 +6,10 @@ log/
 **/mcp.json
 **/RESULT.json
 **/.dev.vars
+**/vars.json
+.env
+.env.*
+!.env.example
 node_modules/
 .DS_Store
 evals/*.report.json
