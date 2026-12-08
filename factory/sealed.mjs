@@ -313,10 +313,13 @@ export function pinProblem(bin = PIN ? HERE : binDir()) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const a = process.argv.slice(2);
+  const all = process.argv.slice(2);
+  const cut = all.indexOf('--');
+  const a = cut >= 0 ? all.slice(0, cut) : all.slice(); // options only before `--`: a command after it is passed word for word
   const opt = (n, d) => { const i = a.indexOf(n); return i >= 0 ? a.splice(i, 2)[1] : d; };
   const flag = (n) => { const i = a.indexOf(n); return i >= 0 ? (a.splice(i, 1), true) : false; };
   const [cmd] = a.splice(0, 1);
+  const offCmd = cut >= 0 ? all.slice(cut + 1) : a.slice();
   // run, eval and on-change: only the pinned copy, and only after its hashes check out.
   if (['run', 'eval', 'on-change'].includes(cmd)) {
     let why;
@@ -334,8 +337,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (cmd === 'where') { console.log(sealedDir()); code = 0; }
     else if (cmd === 'doctor') code = doctor(flag('--quiet'));
     else if (cmd === 'off') {
-      if (flag('--check')) code = offCheck(flag('--agent'));
-      else { if (a[0] === '--') a.shift(); code = a.length ? off(a) : (console.log('usage: sealed.mjs off [--] <cmd...>'), 2); }
+      if (cut < 0 && a[0] === '--check') code = offCheck(a.includes('--agent'));
+      else code = offCmd.length ? off(offCmd) : (console.log('usage: sealed.mjs off [--] <cmd...>'), 2);
     }
     else if (cmd === 'run' && a[0]) code = await runAgent(a[0], repo, opt('--candidate'), runs);
     else if (cmd === 'eval' && a[0]) { const subject = opt('--subject'); code = runEval(a[0], runs, subject, flag('--unwalled')); }
