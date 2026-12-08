@@ -14,10 +14,13 @@
 // expired, not used before); otherwise exit 6. The approval is spent before the effect starts, and the done entry
 // carries a receipt (approval id, who, revision).
 //         node tools/outbox.mjs <journal> <key> --policy <table.json> --act <name> [--approvals log/approvals.jsonl] -- <command>
+// With a quota (--quota <n> --kind <name> [--scope <run id>]), at most n effects of that kind are started per scope
+// (default scope: today, UTC; ambient jobs pass their run id), so a job steered by what it read cannot open twenty
+// pull requests where one was meant; over the quota exits 7. Jobs read n from safeOutputs in their pipeline.json.
 // One runner per journal at a time.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { admit, DEFAULT_LOG, fingerprint, spend } from './approve.mjs';
 import { gate, loadPolicy } from './policy.mjs';
@@ -44,9 +47,25 @@ const append = (journal, entry) => {
 
 // Returns { replayed, result }. fn's result must be JSON-serialisable; it is stored with the key.
 // guard: { policy, act, fp, approvals } puts the effect behind the policy table and a fitting approval.
-export async function once(journal, key, fn, guard) {
+/** Effects of one kind already started in one scope (failed ones count too: the quota limits tries, not successes). */
+export function used(journal, kind, scope) {
+  if (!existsSync(journal)) return 0;
+  let n = 0;
+  for (const line of readFileSync(journal, 'utf8').split('\n')) {
+    let e; try { e = JSON.parse(line); } catch { continue; }
+    if (e.state === 'started' && e.quota?.kind === kind && e.quota?.scope === scope) n++;
+  }
+  return n;
+}
+
+export async function once(journal, key, fn, guard, quota) {
   const last = lastEntry(journal, key);
   if (last?.state === 'done') return { replayed: true, result: last.result };
+  if (quota) {
+    if (!Number.isInteger(quota.max) || quota.max < 0 || !quota.kind) throw new NotAllowed('outbox: a quota needs a whole number and a kind', 2);
+    const n = used(journal, quota.kind, quota.scope);
+    if (n >= quota.max) throw new NotAllowed(`outbox: quota reached: ${n} of ${quota.max} ${quota.kind} in ${quota.scope}; ${key} not started`, 7);
+  }
   if (last?.state === 'started') {
     throw new UnknownOutcome(`outbox: ${key} started at ${last.at} and never finished; check by hand whether it happened, then append {"key":"${key}","state":"done"} or {"key":"${key}","state":"failed"}`);
   }
@@ -61,7 +80,7 @@ export async function once(journal, key, fn, guard) {
       receipt = { approval: r.approval.id, by: r.approval.by, revision: r.approval.revision, fp: guard.fp };
     }
   }
-  append(journal, { key, state: 'started', ...(receipt ? { receipt } : {}) });
+  append(journal, { key, state: 'started', ...(receipt ? { receipt } : {}), ...(quota ? { quota: { kind: quota.kind, scope: quota.scope } } : {}) });
   try {
     const result = await fn();
     append(journal, { key, state: 'done', result, ...(receipt ? { receipt } : {}) });
@@ -78,10 +97,22 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const head = sep >= 0 ? args.slice(0, sep) : args;
   const opt = (n) => { const i = head.indexOf(n); return i >= 0 ? head.splice(i, 2)[1] : undefined; };
   const policyFile = opt('--policy'), act = opt('--act'), approvals = opt('--approvals');
+  let qMax = opt('--quota');
+  const qKind = opt('--kind'), job = opt('--job') ?? process.env.JOB;
+  const eventId = (() => { try { return JSON.parse(process.env.EVENT_JSON ?? '').id; } catch { return undefined; } })();
+  const qScope = opt('--scope') ?? (eventId ? `event:${eventId}` : new Date().toISOString().slice(0, 10));
+  // A job's own limit: jobs/<job>/pipeline.json "safeOutputs": {"pr": 1, "issue": 3}. A kind it does not list is 0.
+  if (qKind && !qMax && job) {
+    if (!/^[A-Za-z0-9_-]+$/.test(job)) { console.error(`outbox: bad job name ${job}`); process.exit(2); }
+    let so = {};
+    try { so = JSON.parse(readFileSync(join(process.env.EVENTS_ROOT || process.cwd(), 'jobs', job, 'pipeline.json'), 'utf8')).safeOutputs ?? {}; } catch {}
+    qMax = String(Number.isInteger(so[qKind]) && so[qKind] >= 0 ? so[qKind] : 0);
+  }
   const [journal, key] = head;
   const command = sep >= 0 ? args.slice(sep + 1) : [];
-  if (head.length !== 2 || !journal || !key || !command.length || Boolean(policyFile) !== Boolean(act)) {
-    console.error('usage: node tools/outbox.mjs <journal.jsonl> <key> [--policy <table.json> --act <name> [--approvals <log>]] -- <command> [args...]');
+  if (qKind && !qMax) { console.error('outbox: --kind needs --quota <n> or --job <job> with safeOutputs'); process.exit(2); }
+  if (head.length !== 2 || !journal || !key || !command.length || Boolean(policyFile) !== Boolean(act) || Boolean(qMax) !== Boolean(qKind) || (qMax && !/^\d+$/.test(qMax))) {
+    console.error('usage: node tools/outbox.mjs <journal.jsonl> <key> [--policy <table.json> --act <name> [--approvals <log>]] [--quota <n> --kind <name> [--scope <id>]] -- <command> [args...]');
     process.exit(2);
   }
   let guard;
@@ -95,7 +126,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       process.stdout.write(r.stdout);
       if (r.status !== 0) throw new Error(`exit ${r.status}`);
       return { exit: 0, stdout: r.stdout.slice(0, 2000) };
-    }, guard);
+    }, guard, qMax ? { max: Number(qMax), kind: qKind, scope: qScope } : undefined);
     if (replayed) console.error(`outbox: ${key} already done; skipped`);
   } catch (e) {
     console.error(e.message);
