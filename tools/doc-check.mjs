@@ -6,9 +6,10 @@
 //  links   A path a doc names must exist: backticked repo paths (`tools/eval.mjs`, `skills/task-flow/`) and relative
 //          Markdown links. A moved file otherwise leaves an agent following a dead pointer. Only paths under the
 //          repo's own top-level folders are checked; placeholders (<id>, *, $VAR, ~) and install-time paths
-//          (log/, tasks/, jobs/, .claude/skills/) are skipped.
+//          (log/, tasks/, jobs/, .claude/skills/) are skipped, and so are paths git ignores (generated after a run).
 //   node tools/doc-check.mjs [--root <repo>] [--max-words 600] [--max-description 400]
 // exit 0 when both pass, 1 when a check fails, 2 on bad input.
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +71,8 @@ export function links(root) {
     for (const p of pointers(readFileSync(f, 'utf8'), tops)) {
       const target = p.from === 'link' ? resolve(dirname(f), p.path) : resolve(root, p.path);
       if (relative(root, target).startsWith('..')) continue; // a link out of the repo (a forge page such as ../../issues)
+      // A path git ignores is generated (a report, a log): it exists after a run, not in a fresh clone, so it is not checked.
+      if (spawnSync('git', ['-C', root, 'check-ignore', '-q', relative(root, target)]).status === 0) continue;
       if (!existsSync(target)) out.push({ ok: false, msg: `${rel}: names ${p.path}, which does not exist` });
     }
   }
