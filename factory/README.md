@@ -71,7 +71,8 @@ Every agent beside Main has a written contract, so nobody has to guess who may c
 | Trainer | `trainer.mjs` | a candidate copy, never the live folder | a candidate and one sealed result | a person starts it |
 
 What Main loads before the first prompt is part of the contract too: `node tools/context-audit.mjs` lists memory files,
-skill and agent descriptions and every MCP server's tool definitions by size, and names the largest raw tool set;
+skill and agent descriptions and, with `--connect`, your own MCP servers' tool definitions by size (a project's
+`.mcp.json` server starts only when you approved it and pass `--connect-project`), and names the largest raw tool set;
 `--without <server>` measures the same start without it, so a replacement by one narrow command is measured, not guessed.
 
 ## Lessons that shaped it

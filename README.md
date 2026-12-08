@@ -127,14 +127,15 @@ pressure. This harness moves each important behaviour to the cheapest layer that
   checked by `tools/records-check.mjs`.
 - **Learning from real failures:** [case studies](docs/case-studies.md) map twenty-four actual failures to the
   rules and checks they produced.
-- **Responsibility and security:** least privilege per worker, masked secrets, a human approves every rule change.
+- **Responsibility and security:** least privilege per worker, masked secrets, a human approves every rule change;
+  an audited [threat model](docs/threat-model.md) says what the guards stop and what needs another user or a container.
 
 ## Known limitations
 
 - The guard is pattern-based: a new outward shell command or MCP tool needs a new pattern in
   `hooks/outward-guard.mjs` or `hooks/outward-tools.json` (and an eval case). It sees inline scripts
   (`node -e`, heredocs) but not what a script file does when run.
-- Ten evals (`"kind":"text"`) only prove a rule is written down, not that the agent follows it; the runner
+- Text evals (`"kind":"text"`) only prove a rule is written down, not that the agent follows it; the runner
   counts them apart from behaviour evals, and turning them into behaviour evals is the goal.
 - Built for Claude Code; other agent CLIs need an adapter for the hook JSON.
 
@@ -170,10 +171,11 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `skills/gated-contract/` | The operating procedure: four gates with stop conditions, a contract file per task, worker briefs with a "Note check" (what is proven, with evidence), refusal handling, and the mandatory *improve the harness* step |
 | `skills/task-flow/` | Building in five stages (story, spec, plan, implement, verify) with a code gate between each; stage notes in `stages/` are read only when the stage starts; templates in `templates/task-flow/` |
 | `skills/decision-record/` | Writes a decision record when a human makes a binding choice; the agent proposes, only the human accepts |
-| `hooks/outward-guard.mjs` | Autonomy in code. Reads and local edits run alone; push, repo, secret, issue, deploy and HTTP writes ask; irreversible commands are refused. Parses out quoted and heredoc text so it judges what the shell runs, not what a file mentions. Every decision is logged with tokens masked |
+| `hooks/outward-guard.mjs` | Autonomy in code. Reads and local edits run alone; push, repo, secret, issue, deploy and HTTP writes ask; irreversible commands are refused. Lexes the command in one pass and sees through wrappers (`sh -c`, `eval`, `$(…)`, `| sh`, quoted or aliased programs, git global options), so it judges what the shell runs, not what a file mentions; an unrecognised wrapper or a command over 20 000 characters asks. MCP tools ask unless their name is read-only; WebFetch asks on data-shaped URLs. The log keeps the decision, a hash and program names, never the command |
 | `hooks/outward-tools.json` | What the guard reads besides its built-in rules: MCP tool-name patterns that ask (send, post, create, delete…) and the hosts a shell or inline-script HTTP write may reach without asking |
-| `hooks/boundary-guard.mjs` | While a task-flow step is active (or a worker has `WORKER_BOUNDARY`), an edit outside the step's `Edits:` globs is refused; the task's own folder stays writable; no active step, no effect |
-| `hooks/recheck-stop.mjs` | Before the agent stops, re-fetches every `recheck:` source of open tasks; blocks (max 3 rounds) when something changed |
+| `hooks/protect-guard.mjs` | The guards protect themselves: file tools and recognised shell writes may not change the hooks, settings, evals, checker scripts, policy tables, approvals, boundary files or `~/.sealed`. A maintainer sets `HARNESS_MAINTAINER=1` before starting Claude Code; settings also ask for these paths as a second layer. Every guard hook fails closed (a missing or crashing script blocks) |
+| `hooks/boundary-guard.mjs` | While a task-flow step is active (or a worker has `WORKER_BOUNDARY`), an edit outside the step's `Edits:` globs is refused, by file tools and by recognised shell writes; symlinks are refused; the flow's own state files are never writable; no active step, no effect |
+| `hooks/recheck-stop.mjs` | Before the agent stops, re-fetches the `recheck:` sources of open tasks whose host is listed in `hooks/recheck-hosts.json` (empty by default); blocks (max 3 rounds) when something changed |
 | `tools/eval.mjs` | Dependency-free eval runner: shell cases, checks (exit, contains, absent, regex, byte limits, JSON paths), JSON report, `--baseline` → fixed / regressed, `--repeat k` → pass only when all k runs pass (flaky cases named), INCOMPLETE apart from FAIL when a case's evidence did not run (exit 3, or `incomplete_if`), exit 3 when nothing failed, behaviour vs text case count |
 | `tools/policy.mjs` | Autonomy for agents you build: a JSON table of acts → alone / ask / never; an unknown act asks and a guessed act never runs alone. Module and CLI; example in `templates/policy.json` |
 | `tools/bound-fetch.mjs` | `fetch` with secrets bound to hosts: `{{NAME}}` fills a header only for hosts listed for that name, over https, with redirects not followed; values masked in errors. `--check` answers without network |
@@ -190,7 +192,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `schedules/harness-review.sh` | Ambient self-improvement: weekly cron runs the evals, a read-only agent reads recent failures and proposes rules to add, merge or remove — each with an eval case; it edits nothing |
 | `factory/` | A small software factory around one focused conversation: `/split` (fork Main into a pane), `/lab` (black-box checks in an isolated tmux lab, quotes verified against the screen), `/agent` (a supporting agent such as the Critic or Memories beside Main, fed by a hook, sending nothing by itself; `keep` saves a memory to KEEP.md), `climb` (same expectations per model, keep the cheapest passing), Domain Agents and events, sealed cases behind an OS wall run on every change, `two-keys` (a version goes live only with a clean result and a person's approval for that exact fingerprint, old version saved), and `lab suggest` (the next agent from repeated friction, pointers checked; builds nothing). See [factory/README.md](factory/README.md) |
 | `templates/` | `CLAUDE.md` (project instructions where every boundary carries its reason), `policy.json`, `secret-hosts.json`, `decision-record.md`, `ROLE.md` (an agent role with startup reads of fresh facts), `SYSTEM-DIFF.md` (what changed, before/after evidence, merge danger, what was not checked) |
-| `evals/harness.jsonl` | 91 cases (76 behaviour, 15 text) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
+| `evals/harness.jsonl` | One case per rule or tool behaviour (`node tools/eval.mjs` prints the count) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
 
 ## Design principles
 
