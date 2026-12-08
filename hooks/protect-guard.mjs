@@ -68,6 +68,19 @@ export function bases(project) {
   return { roots: uniq([project, real(project), harness, real(harness)]), homes: uniq([home, real(home)]) };
 }
 
+// CI definitions run with the repository's secrets: an agent's edit there is the shortest way from a prompt to a deploy
+// key. Not refused (changing CI is normal work), but every edit asks the human.
+const ASK_IN_PROJECT = ['.github/workflows', '.github/workflows/**', '.github/actions/**', '.gitlab-ci.yml', '.circleci/**', '.buildkite/**', 'Jenkinsfile', 'azure-pipelines.yml', '.forgejo/workflows/**', '.gitea/workflows/**'];
+
+/** The CI path `p` is, or null. */
+export function askWhy(p, b) {
+  for (const cand of new Set([p, real(p)])) for (const root of b.roots) {
+    const rel = inside(root, cand);
+    if (rel && ASK_IN_PROJECT.some((g) => globRe(g).test(rel))) return rel;
+  }
+  return null;
+}
+
 /** The protected path `p` is or (with destructive) holds, or null. */
 export function protectedWhy(p, b, destructive = false) {
   for (const cand of new Set([p, real(p)])) {
@@ -172,6 +185,22 @@ export function shellWrites(cmd, cwd, env = process.env) {
   return out;
 }
 
+/** CI paths a call would change (they ask rather than deny). */
+function asks(call, env) {
+  if (!call || typeof call !== 'object') return null;
+  const project = resolve(env.CLAUDE_PROJECT_DIR || call.cwd || process.cwd());
+  const b = bases(project);
+  const input = call.tool_input ?? {};
+  if (call.tool_name === 'Bash') {
+    if (typeof input.command !== 'string' || input.command.length > MAX_COMMAND) return null;
+    for (const w of shellWrites(input.command, resolve(call.cwd || project), env)) { const why = askWhy(w.path, b); if (why) return `the command changes ${why}`; }
+    return null;
+  }
+  const path = input.file_path ?? input.notebook_path;
+  const why = typeof path === 'string' ? askWhy(resolve(call.cwd || project, path), b) : null;
+  return why ? `${call.tool_name} on ${why}` : null;
+}
+
 function decide(call, env) {
   if (!call || typeof call !== 'object' || Array.isArray(call)) return 'the hook input is not a JSON object';
   const project = resolve(env.CLAUDE_PROJECT_DIR || call.cwd || process.cwd());
@@ -197,7 +226,12 @@ function main(raw) {
   let call;
   try { call = JSON.parse(raw); } catch { call = null; }
   const why = decide(call, process.env);
-  if (!why) return;
+  if (!why) {
+    const ci = asks(call, process.env);
+    if (ci) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask',
+      permissionDecisionReason: `Protect guard: ${ci}. CI definitions run with the repository's secrets; the human approves each change.` } }));
+    return;
+  }
   const malformed = /not a JSON object|not text|too long to check/.test(why);
   console.log(JSON.stringify({
     hookSpecificOutput: {
