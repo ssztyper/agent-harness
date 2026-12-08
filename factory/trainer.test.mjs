@@ -24,8 +24,9 @@ write(join(bin, 'claude'), `#!/usr/bin/env node
 const fs = require('fs');
 const a = process.argv.slice(2);
 const system = a[a.indexOf('--system-prompt') + 1] || '';
-const text = a[a.indexOf('--') + 1] || '';
-fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ system, text }) + '\\n');
+if (a.includes('--')) { console.log(JSON.stringify({ result: 'PROMPT-IN-ARGV', total_cost_usd: 0 })); process.exit(0); }
+const text = fs.readFileSync(0, 'utf8');
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ system, text, argv: a.join(' ') }) + '\\n');
 let result, cost = 0.01;
 if (system.startsWith('You train')) { cost = 0.02; result = '\`\`\`markdown\\n' + (process.env.FAKE_TRAINER === 'good' ? ${JSON.stringify(GOOD)} : ${JSON.stringify(WEAK)}) + '\`\`\`'; }
 else if (system.startsWith('You judge')) { const ans = (text.split('Answer:')[1] || '').split('\\n')[0]; result = JSON.stringify({ pass: /24 hours/.test(ans), why: /24 hours/.test(ans) ? 'names the 24 hours' : 'does not say how long' }); }
@@ -44,6 +45,8 @@ write(join(sealed, 'agents', 'shop', 'cases.md'), `# sealed\n\n## Weekend\nAsk: 
 
 const log = join(tmp, 'calls.jsonl');
 const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, SEALED_DIR: sealed, FAKE_LOG: log };
+const pinned = spawnSync('node', [join(here, 'sealed.mjs'), 'pin'], { encoding: 'utf8', env });
+if (pinned.status !== 0) throw new Error(`sealed.mjs pin failed: ${pinned.stdout}${pinned.stderr}`);
 const run = (args, extra = {}) => { const r = spawnSync('node', [TRAINER, ...args, '--repo', repo, '--runs', '1'], { encoding: 'utf8', env: { ...env, ...extra } }); return { code: r.status, out: r.stdout + r.stderr }; };
 const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const trainerCalls = () => calls().filter((c) => c.system.startsWith('You train'));
@@ -68,6 +71,7 @@ try {
     assert.ok(calls().some((c) => c.text.includes(SECRET)), 'the sealed run should have asked the sealed case');
     assert.ok(trainerCalls().length > 0);
     for (const c of trainerCalls()) assert.ok(!c.text.includes(SECRET) && !c.text.includes('Weekend'), 'sealed text reached the trainer');
+    for (const c of calls()) assert.ok(!c.argv.includes(SECRET) && !c.argv.includes('Question:'), 'a prompt went to claude in argv, where ps shows it');
   });
   t('the rounds cap holds, and more than 5 rounds is cut to 5', () => {
     let r = run(['train', 'shop', '--out', join(tmp, 'run-r2'), '--rounds', '2', '--budget', '10'], { FAKE_TRAINER: 'bad' });

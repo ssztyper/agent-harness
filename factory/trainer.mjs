@@ -34,8 +34,10 @@ const say = (s) => console.log(s);
 function propose(model, text) {
   return new Promise((done) => {
     const c = spawn('claude', ['-p', '--model', model, '--no-session-persistence', '--output-format', 'json',
-      '--settings', '{"disableAllHooks":true}', '--strict-mcp-config', '--system-prompt', SYSTEM, '--tools', '', '--', text],
-    { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DOMAIN_BRIEF_CHILD: '1' } });
+      '--settings', '{"disableAllHooks":true}', '--strict-mcp-config', '--system-prompt', SYSTEM, '--tools', ''],
+    { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, DOMAIN_BRIEF_CHILD: '1' } });
+    c.stdin.on('error', () => {});
+    c.stdin.end(text); // on stdin, not argv (ps shows argv to every process)
     let out = '';
     c.stdout.on('data', (d) => (out += d));
     const timer = setTimeout(() => c.kill(), 120000);

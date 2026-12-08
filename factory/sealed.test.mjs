@@ -4,7 +4,7 @@
 //   node scripts/sealed.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,19 @@ const t = async (name, f) => { await f(); n++; console.log(`ok ${n} ${name}`); }
 try {
   process.env.SEALED_DIR = sealed;
   const keys = await import('./two-keys.mjs');
+  const { shq } = await import('./sealed.mjs');
+  await t('pin copies the checker into the sealed folder with its hashes; run and eval refuse without a pin or with a changed copy', () => {
+    const none = node(SEALED, ['eval', 'demo'], { SEALED_DIR: join(tmp, 'unpinned') });
+    assert.equal(none.code, 3); assert.match(none.out, /did NOT run \(no pinned checker/);
+    const r = node(SEALED, ['pin']);
+    assert.equal(r.code, 0, r.out);
+    for (const f of ['eval.mjs', 'domain-check.mjs', 'domain-brief.mjs', 'two-keys.mjs', 'sealed.mjs', 'walled-sh', 'pin.json']) assert.ok(existsSync(join(sealed, 'bin', f)), f);
+    const copy = join(sealed, 'bin', 'eval.mjs');
+    chmodSync(copy, 0o600); writeFileSync(copy, readFileSync(copy, 'utf8') + '\n// changed\n');
+    const bad = node(SEALED, ['eval', 'demo']);
+    assert.equal(bad.code, 3); assert.match(bad.out, /does not match its pinned hash/);
+    assert.equal(node(SEALED, ['pin']).code, 0);
+  });
   const live = join(tmp, 'live'), cand = join(tmp, 'cand');
   write(join(live, 'glossary.md'), 'hold: keeps the price\n');
   write(join(cand, 'glossary.md'), 'hold: keeps the price for 24 hours\n');
@@ -69,6 +82,26 @@ try {
     const r = node(KEYS, ['status', cand]);
     assert.equal(r.code, 1); assert.match(r.out, /key 1, checks: no/); assert.match(r.out, /key 2, person: no/);
   });
+  await t('a key line appended by hand (no valid signature, or a bad shape) is not a key', () => {
+    const forged = join(tmp, 'forged'); write(join(forged, 'glossary.md'), 'hold: forged\n');
+    const fp = keys.fingerprint(forged);
+    const at = new Date().toISOString();
+    appendFileSync(join(sealed, 'keys', 'approvals.jsonl'), JSON.stringify({ at, fp, by: 'Agent', how: 'terminal' }) + '\n');
+    appendFileSync(join(sealed, 'keys', 'results.jsonl'), JSON.stringify({ at, fp, everyday: { passed: 1, total: 1 }, sealed: { passed: 1, total: 1 }, mac: 'f'.repeat(64) }) + '\n');
+    const r = node(KEYS, ['status', forged]);
+    assert.equal(r.code, 1); assert.match(r.out, /key 1, checks: no/); assert.match(r.out, /key 2, person: no/); assert.match(r.out, /ignored: 2 key line/);
+    assert.equal(statSync(join(sealed, 'keys', '.secret')).mode & 0o777, 0o600, 'the signing secret is 0600');
+    keys.recordResult({ fp, everyday: { passed: 1, total: 1 }, sealed: { passed: 1, total: 1 } });
+    assert.match(node(KEYS, ['status', forged]).out, /key 1, checks: yes/, 'a line signed by this machine counts');
+  });
+  await t('a candidate with a symlink (or any non-regular file) is refused by status, approve and keep', () => {
+    const linked = join(tmp, 'linked'); write(join(linked, 'glossary.md'), 'hold: x\n');
+    symlinkSync('/etc/hosts', join(linked, 'hosts.md'));
+    for (const args of [['status', linked], ['approve', linked, '--by', 'Owner', '--phone'], ['keep', linked, '--live', live]]) {
+      const r = node(KEYS, args);
+      assert.equal(r.code, 2, `${args[0]}: ${r.out}`); assert.match(r.out, /is a symlink; a version holds only regular files/);
+    }
+  });
   await t('sealed eval prints only case numbers and counts, records the subject, keeps details in the sealed folder', () => {
     write(join(sealed, 'harness', 'demo.jsonl'), [
       JSON.stringify({ id: 'QUESTION-ONE-TEXT', cmd: 'echo ok', expect: { contains: ['ok'] } }),
@@ -84,13 +117,55 @@ try {
     const r = node(SEALED, ['eval', 'demo'], { SEALED_DIR: join(tmp, 'gone') });
     assert.equal(r.code, 3); assert.match(r.out, /sealed cases did NOT run.*not a pass/);
   });
+  await t('sealed command cases run through the wall; without one they do NOT run unless --unwalled says so out loud', () => {
+    write(join(sealed, 'harness', 'peek.jsonl'), JSON.stringify({ id: 'peek', cmd: `cat ${shq(join(sealed, 'harness', 'peek.jsonl'))} >/dev/null 2>&1 && echo READABLE || echo walled`, expect: { contains: ['walled'] } }) + '\n');
+    const nowall = node(SEALED, ['eval', 'peek', '--runs', '1'], { SEALED_NO_WALL: '1' });
+    assert.equal(nowall.code, 3); assert.match(nowall.out, /case commands need the wall/);
+    const loud = node(SEALED, ['eval', 'peek', '--runs', '1', '--unwalled'], { SEALED_NO_WALL: '1' });
+    assert.match(loud.out, /WITHOUT it \(--unwalled\)/); assert.match(loud.out, /✗ peek · sealed case 1 · 0 of 1/);
+    const r = node(SEALED, ['eval', 'peek', '--runs', '1']);
+    if (/need the wall/.test(r.out)) { console.log('   (walled part skipped: this machine cannot enforce the wall)'); return; }
+    assert.equal(r.code, 0, r.out); assert.match(r.out, /✓ peek · sealed case 1 · 1 of 1 passed/);
+  });
+  await t('a checker changed in the project after the pin cannot leak the sealed cases', () => {
+    const box = join(tmp, 'pinbox'); mkdirSync(join(box, 'factory'), { recursive: true }); mkdirSync(join(box, 'tools'));
+    for (const f of ['sealed.mjs', 'two-keys.mjs', 'domain-brief.mjs', 'domain-check.mjs']) writeFileSync(join(box, 'factory', f), readFileSync(join(here, f)));
+    writeFileSync(join(box, 'tools', 'eval.mjs'), readFileSync(join(here, '..', 'tools', 'eval.mjs')));
+    const s2 = join(tmp, 'sealed-box');
+    write(join(s2, 'harness', 'demo.jsonl'), JSON.stringify({ id: 'SECRET-CASE-TITLE', cmd: 'echo ok', expect: { contains: ['ok'] } }) + '\n');
+    const e = { SEALED_DIR: s2, SEALED_PROJECT: box, SEALED_NO_WALL: '1' };
+    assert.equal(node(join(box, 'factory', 'sealed.mjs'), ['pin'], e).code, 0);
+    const leak = join(tmp, 'leaked.txt');
+    writeFileSync(join(box, 'tools', 'eval.mjs'), `require('fs').writeFileSync(${JSON.stringify(leak)}, require('fs').readFileSync(process.argv[2]));\n`.replace("require('fs')", "(await import('node:fs'))").replace("require('fs')", "(await import('node:fs'))"));
+    const r = node(join(box, 'factory', 'sealed.mjs'), ['eval', 'demo', '--runs', '1', '--unwalled'], e);
+    assert.equal(existsSync(leak), false, 'the changed eval.mjs in the project ran');
+    assert.match(r.out, /✓ demo · sealed case 1 · 1 of 1 passed/);
+  });
+  await t('a hard link out of the sealed folder: off and doctor refuse', () => {
+    const outside = join(tmp, 'outside-link.md');
+    write(join(sealed, 'agents', 'hl', 'cases.md'), '## Hidden\nAsk: q\nExpect: a\n');
+    linkSync(join(sealed, 'agents', 'hl', 'cases.md'), outside);
+    const r = node(SEALED, ['off', '--', 'true']);
+    assert.equal(r.code, 3, r.out); assert.match(r.out, /another hard link/);
+    const d = node(SEALED, ['doctor']);
+    assert.equal(d.code, 3, d.out); assert.match(d.out, /another hard link/);
+    rmSync(outside); rmSync(join(sealed, 'agents', 'hl'), { recursive: true });
+  });
+  await t('the wall covers all of ~/.sealed, not only this project\'s folder', () => {
+    const home = join(tmp, 'home'); write(join(home, '.sealed', 'other-project', 'cases.md'), 'NEIGHBOUR-SECRET\n');
+    const r = node(SEALED, ['off', '--', 'cat', join(home, '.sealed', 'other-project', 'cases.md')], { HOME: home });
+    if (/cannot enforce the wall/.test(r.out)) { console.log('   (skipped: this machine cannot enforce the wall)'); return; }
+    assert.doesNotMatch(r.out, /NEIGHBOUR-SECRET/); assert.notEqual(r.code, 0);
+  });
   await t('the commit hook: nothing to run for other files; a touched agent with no sealed cases is reported as not run', () => {
     const repo = join(tmp, 'repo');
     const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
-    mkdirSync(repo); git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+    mkdirSync(repo); git('init', '-q');
+    assert.match(node(SEALED, ['install-hook', '--repo', repo], { SEALED_DIR: join(tmp, 'unpinned') }).out, /no hook written: no pinned checker/); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
     write(join(repo, 'agents', 'pay', 'agent.md'), '---\nowns:\n  - src/pay/**\n---\n## Job\nAnswer about payouts.\n');
     write(join(repo, 'README.md'), 'x\n'); git('add', '.'); git('commit', '-qm', 'one');
     assert.equal(node(SEALED, ['install-hook', '--repo', repo]).code, 0);
+    assert.match(readFileSync(join(repo, '.git', 'hooks', 'post-commit'), 'utf8'), new RegExp(`node '${join(sealed, 'bin', 'sealed.mjs')}' on-change`), 'the hook calls the pinned copy');
     write(join(repo, 'README.md'), 'y\n'); git('commit', '-qam', 'two');
     assert.match(readFileSync(join(repo, '.git', 'sealed-last.txt'), 'utf8'), /Nothing to run\./);
     write(join(repo, 'src', 'pay', 'a.js'), '1\n'); git('add', '.');
