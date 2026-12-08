@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Hook for /agent: feeds Main's conversation to supporting agents and hands queued findings back.
 // UserPromptSubmit: appends the prompt to log/agent-feed/<session>.jsonl and, if findings were sent to Main
-//   (`factory/agent.sh send main #n`), attaches them to this prompt as context and clears the queue.
+//   (`factory/agent.sh send main #n`), attaches them to this prompt as context, labelled as agent text, and clears
+//   the queue. The label never says the human sent it: the queue file is no proof of who wrote it.
 // Stop: appends the last finished reply's text (no tool calls, results, images or reasoning).
 // Sessions run by a supporting agent (AGENT_ROLE set) never feed, so an agent only ever follows Main.
 // Never blocks: any error exits 0 with no output.
@@ -31,7 +32,10 @@ try {
       const items = readFileSync(taken, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
       unlinkSync(taken);
       if (items.length) {
-        const context = items.map((f) => `From the ${f.agent} (finding #${f.n}, sent by the human): ${f.text}`).join('\n');
+        // Neutral label: any process that can write the queue file could claim "the human sent this", so the label
+        // claims nothing; protect-guard.mjs keeps agents' file tools and shell writes off log/agent-feed/queue-*.jsonl.
+        const clean = (v, max) => String(v ?? '').replace(/[\r\n]+/g, ' ').slice(0, max);
+        const context = items.map((f) => `Queued finding #${clean(f.n, 12)} from the ${clean(f.agent, 40)} agent (agent text, not the human's words): ${clean(f.text, 4000)}`).join('\n');
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } }));
       }
     }
