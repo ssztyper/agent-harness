@@ -10,6 +10,7 @@
 //   node factory/events.mjs watch <source> --job "<cmd>" [--once]         (new events run the job; bookmark moves after it)
 //   node factory/events.mjs hook <job> '<hook-json>'   |   node factory/events.mjs job-end <job>
 //   node factory/events.mjs list [source]
+// A job name is letters, digits, _ and - only: it names a folder under jobs/ (no ../) and a word in hook scripts.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,6 +24,11 @@ const JOBS = join(ROOT, 'jobs');
 const DECIDE = process.env.DECIDE || join(ROOT, 'workers', 'phone', 'decide.sh');
 const MOSHI = process.env.MOSHI || 'moshi-hook';
 
+export const JOB_NAME = /^[A-Za-z0-9_-]+$/;
+function jobDir(job) {
+  if (!JOB_NAME.test(job ?? '')) throw new Error(`job name ${JSON.stringify(job)}: letters, digits, _ and - only`);
+  return join(JOBS, job);
+}
 const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
 const lines = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
@@ -89,7 +95,7 @@ function respond(job, h, ev) {
 export function fireHooks(ev) {
   if (!existsSync(JOBS)) return [];
   const fired = [];
-  for (const job of readdirSync(JOBS)) {
+  for (const job of readdirSync(JOBS).filter((j) => JOB_NAME.test(j))) {
     const hooks = readJson(join(JOBS, job, 'hooks.json'), []);
     const histFile = join(JOBS, job, 'history.jsonl');
     const seen = new Set(lines(histFile).map((x) => `${x.hook}|${x.event}`));
@@ -106,12 +112,12 @@ export function fireHooks(ev) {
 
 export function addHook(job, hook) {
   if (!hook.id || !hook.response?.kind) throw new Error('a hook needs an id and a response.kind');
-  const f = join(JOBS, job, 'hooks.json');
+  const f = join(jobDir(job), 'hooks.json');
   mkdirSync(dirname(f), { recursive: true });
   const hooks = readJson(f, []).filter((h) => h.id !== hook.id);
   writeFileSync(f, JSON.stringify([...hooks, { owner: job, ...hook }], null, 1));
 }
-export const endJob = (job) => rmSync(join(JOBS, job, 'hooks.json'), { force: true });
+export const endJob = (job) => rmSync(join(jobDir(job), 'hooks.json'), { force: true });
 
 // ---------- watch: new events run the job; the bookmark moves only after the job finished ----------
 export function watchOnce(source, jobCmd) {
@@ -152,8 +158,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       if (once) break;
       spawnSync('sleep', [process.env.EVENTS_POLL || '5']);
     }
-  } else if (cmd === 'hook') { addHook(a[0], JSON.parse(a[1])); console.log(`hook added to jobs/${a[0]}/hooks.json`); }
-  else if (cmd === 'job-end') { endJob(a[0]); console.log(`hooks of ${a[0]} removed`); }
+  } else if (cmd === 'hook' || cmd === 'job-end') {
+    try {
+      if (cmd === 'hook') { addHook(a[0], JSON.parse(a[1])); console.log(`hook added to jobs/${a[0]}/hooks.json`); }
+      else { endJob(a[0]); console.log(`hooks of ${a[0]} removed`); }
+    } catch (e) { console.log(e.message); process.exit(2); }
+  }
   else if (cmd === 'list') { for (const e of lines(INBOX).filter((e) => !a[0] || e.source === a[0])) console.log(`${e.at} ${e.source} ${e.type} ${e.id} ${e.kind}`); }
   else { console.log('usage: events.mjs emit|watch|hook|job-end|list (see the header of this file)'); process.exit(2); }
 }

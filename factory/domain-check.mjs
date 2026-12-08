@@ -21,6 +21,9 @@ const judgeModel = opt('--judge', 'sonnet');
 const runs = Number(opt('--runs', '0'));
 const [cmd] = args;
 
+/** One shell word: single quotes, so $(...) and backquotes in a path stay text. */
+const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+
 /** Scenarios of one agent: [{ title, ask, expect, never }]. */
 export function scenarios(text) {
   return text.split(/^## /m).slice(1).map((b) => {
@@ -33,8 +36,11 @@ export function scenarios(text) {
 function claude(model, system, text) {
   return new Promise((done) => {
     const c = spawn('claude', ['-p', '--model', model, '--no-session-persistence', '--output-format', 'json',
-      '--settings', '{"disableAllHooks":true}', '--strict-mcp-config', '--system-prompt', system, '--tools', '', '--', text],
-    { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DOMAIN_BRIEF_CHILD: '1' } });
+      '--settings', '{"disableAllHooks":true}', '--strict-mcp-config', '--system-prompt', system, '--tools', ''],
+    { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, DOMAIN_BRIEF_CHILD: '1' } });
+    // The question goes in on stdin, never in argv: any process on the machine can read argv (ps), a sealed case too.
+    c.stdin.on('error', () => {});
+    c.stdin.end(text);
     let out = '';
     c.stdout.on('data', (d) => (out += d));
     const timer = setTimeout(() => c.kill(), 90000);
@@ -93,7 +99,7 @@ function installHook() {
 # Domain Agents: run the scenario check only when this commit changes files under agents/ (written by domain-check.mjs).
 git diff --cached --name-only | grep -q '^agents/' || exit 0
 echo "agents/ changed: running the Domain Agent scenario check"
-exec node ${JSON.stringify(self)} --repo "$(git rev-parse --show-toplevel)"
+exec node ${shq(self)} --repo "$(git rev-parse --show-toplevel)"
 `);
   chmodSync(join(hooks, 'pre-commit'), 0o755);
   console.log(`pre-commit hook written: ${relative(process.cwd(), join(hooks, 'pre-commit'))}`);

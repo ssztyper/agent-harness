@@ -6,24 +6,33 @@
 // never a rerun. Every run appends one line to log/ambient.jsonl with who started it ("event" or "hand"), so a run
 // nobody started is visible afterwards. A daily spend cap per job lives in code, not in the prompt.
 //   jobs/<job>/pipeline.json  { fetch, prompt, model, output, check: { sections, minWords, maxWords, links }, skipIf?, budgetUsd? }
-//   node factory/ambient.mjs init <job> --from templates/ambient/<name>     copy a template job (never overwrites)
+//   node factory/ambient.mjs init <job> --from templates/ambient/<name> [--yes]
+//                                                                           copy a job (never overwrites); prints the hooks and
+//                                                                           the fetch command it installs, and needs --yes for a
+//                                                                           folder outside templates/ambient or any hook that runs code
 //   node factory/ambient.mjs run <job> [--id <id> --payload '<json>']       the job (EVENT_JSON from events.mjs watch, or by hand)
 //   node factory/ambient.mjs install-hook --repo <dir> --job <job>          post-commit: one event per commit, job in the background
 //   node factory/ambient.mjs on-commit --repo <dir> --job <job>             what the hook runs (emit + watch once)
 //   node factory/ambient.mjs log [job]                                      the run lines
 // Other triggers: a cron line that runs `events.mjs emit <source> <type> <id>` and then `events.mjs watch <source> --once
 // --job "node factory/ambient.mjs run <job>"` (see schedules/ambient.cron.example).
+// A job name is letters, digits, _ and - only (it becomes a folder and a word in a hook script). The prompt and the
+// fetched input reach the model on stdin, never in argv, where any process on the machine could read them (ps).
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { emit, fireHooks, hashOf, watchOnce } from './events.mjs';
+import { emit, fireHooks, hashOf, JOB_NAME, watchOnce } from './events.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = process.env.EVENTS_ROOT || resolve(dirname(SELF), '..');
 const LOG = join(ROOT, 'log', 'ambient.jsonl');
 const MAX_INPUT = 20000;
+
+/** One shell word: single quotes, so $(...) and backquotes in a path stay text. */
+const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+const badJob = (job) => (JOB_NAME.test(job ?? '') ? '' : `job name ${JSON.stringify(job)}: letters, digits, _ and - only`);
 
 const lines = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const words = (s) => (s.match(/\S+/g) ?? []).length;
@@ -49,8 +58,8 @@ export function checkShape(text, check = {}, base = ROOT) {
 /** The one model step: no tools, no hooks, no MCP servers. A fake `claude` earlier on PATH stands in for it in tests. */
 function model(name, prompt) {
   const r = spawnSync('claude', ['-p', '--model', name, '--no-session-persistence', '--output-format', 'json', '--tools', '',
-    '--settings', '{"disableAllHooks":true}', '--strict-mcp-config', '--', prompt],
-  { encoding: 'utf8', cwd: tmpdir(), timeout: 180000, env: { ...process.env, DOMAIN_BRIEF_CHILD: '1' } });
+    '--settings', '{"disableAllHooks":true}', '--strict-mcp-config'],
+  { encoding: 'utf8', cwd: tmpdir(), timeout: 180000, input: prompt, env: { ...process.env, DOMAIN_BRIEF_CHILD: '1' } });
   try { const j = JSON.parse(r.stdout); return { text: String(j.result ?? '').trim(), cost: Number(j.total_cost_usd ?? 0), error: j.is_error ? String(j.result).slice(0, 200) : '' }; }
   catch { return { text: '', cost: 0, error: (r.stderr || r.stdout || 'no output').trim().split('\n')[0].slice(0, 200) }; }
 }
@@ -65,6 +74,7 @@ function report(job, ev, result, extra) {
 }
 
 export function run(job, ev, startedBy) {
+  if (badJob(job)) { console.log(badJob(job)); return 2; }
   const dir = join(ROOT, 'jobs', job);
   const pf = join(dir, 'pipeline.json');
   if (!existsSync(pf)) { console.log(`no ${pf}`); return 2; }
@@ -115,11 +125,34 @@ export function run(job, ev, startedBy) {
   return done(0);
 }
 
-function init(job, from) {
+/** What a job folder would install: its hooks (one line each) and its fetch command; which of them run code. */
+function review(src) {
+  let hooks = [];
+  try { hooks = JSON.parse(readFileSync(join(src, 'hooks.json'), 'utf8')); } catch { /* no hooks.json: none */ }
+  if (!Array.isArray(hooks)) hooks = [];
+  let fetch = '';
+  try { fetch = String(JSON.parse(readFileSync(join(src, 'pipeline.json'), 'utf8')).fetch ?? ''); } catch { /* checked by the caller */ }
+  const code = hooks.filter((h) => h?.response?.kind === 'run' || (h?.response?.kind === 'approval' && h.response.check));
+  return { hooks, fetch, code };
+}
+
+function init(job, from, yes = false) {
+  if (badJob(job)) { console.log(badJob(job)); return 2; }
   const dst = join(ROOT, 'jobs', job);
   const src = resolve(from);
   if (!existsSync(join(src, 'pipeline.json'))) { console.log(`no pipeline.json in ${src}`); return 2; }
   if (existsSync(join(dst, 'pipeline.json'))) { console.log(`jobs/${job} exists; left as it is`); return 0; }
+  // A job folder is code that runs on every event: say what it installs, and let a person say yes to code from elsewhere.
+  const { hooks, fetch, code } = review(src);
+  console.log(`jobs/${job} from ${src} installs:`);
+  console.log(`  fetch: ${fetch || '(none)'}`);
+  for (const h of hooks) console.log(`  hook ${h?.id}: on ${JSON.stringify(h?.trigger ?? {})} → ${h?.response?.kind}${h?.response?.cmd ? ` runs: ${h.response.cmd}` : ''}${h?.response?.check ? ` check: ${h.response.check}` : ''}`);
+  const shipped = resolve(ROOT, 'templates', 'ambient');
+  const outside = src !== shipped && !src.startsWith(shipped + '/');
+  if ((code.length || outside) && !yes) {
+    console.log(`not installed: ${code.length ? `${code.length} hook(s) run commands` : 'the folder is not a shipped template'}; read the lines above, then run again with --yes`);
+    return 3;
+  }
   mkdirSync(dst, { recursive: true });
   cpSync(src, dst, { recursive: true, force: false, errorOnExist: false });
   console.log(`jobs/${job} created from ${from}`);
@@ -145,17 +178,19 @@ export function withLock(name, fn, waitMs = 600000) {
 }
 
 function onCommit(repo, job) {
+  if (badJob(job)) { console.log(badJob(job)); return 2; }
   const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).stdout.trim();
   const sha = git('rev-parse', 'HEAD');
   const files = git('diff-tree', '--no-commit-id', '--name-only', '-r', '--root', 'HEAD').split('\n').filter(Boolean);
   const ev = emit('git', 'commit.created', sha, { repo, files });
   console.log(`${ev.at} git commit.created ${sha.slice(0, 12)} ${ev.kind}`);
   // The watcher after the lock also picks up an event a parallel hook emitted meanwhile.
-  for (const r of withLock(`ambient-${job}`, () => watchOnce('git', `node ${JSON.stringify(SELF)} run ${job}`))) console.log(JSON.stringify(r));
+  for (const r of withLock(`ambient-${job}`, () => watchOnce('git', `node ${shq(SELF)} run ${job}`))) console.log(JSON.stringify(r));
   return 0;
 }
 
 function installHook(repo, job) {
+  if (badJob(job)) { console.log(badJob(job)); return 2; }
   if (!existsSync(join(repo, '.git'))) { console.log(`${repo} is not the top of a git repo`); return 2; }
   if (!existsSync(join(ROOT, 'jobs', job, 'pipeline.json'))) {
     const tpl = join(ROOT, 'templates', 'ambient', job);
@@ -165,8 +200,8 @@ function installHook(repo, job) {
   mkdirSync(dirname(hook), { recursive: true });
   writeFileSync(hook, `#!/bin/sh
 # Ambient job ${job}: one event per commit; the job runs in the background, so a commit never waits (written by ambient.mjs).
-mkdir -p ${JSON.stringify(join(ROOT, 'log'))}
-EVENTS_ROOT=${JSON.stringify(ROOT)} nohup node ${JSON.stringify(SELF)} on-commit --repo "$(git rev-parse --show-toplevel)" --job ${job} >> ${JSON.stringify(join(ROOT, 'log', 'ambient-hook.log'))} 2>&1 &
+mkdir -p ${shq(join(ROOT, 'log'))}
+EVENTS_ROOT=${shq(ROOT)} nohup node ${shq(SELF)} on-commit --repo "$(git rev-parse --show-toplevel)" --job ${job} >> ${shq(join(ROOT, 'log', 'ambient-hook.log'))} 2>&1 &
 `);
   chmodSync(hook, 0o755);
   console.log(`post-commit written in ${hook}; runs land in ${LOG}`);
@@ -183,7 +218,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === SELF) {
     const id = opt('--id', new Date().toISOString().slice(0, 10)); const payload = JSON.parse(opt('--payload', '{}'));
     code = run(a[0], { source: 'hand', type: 'hand', id, hash: hashOf('hand', payload), payload, kind: 'new' }, 'hand');
   }
-  else if (cmd === 'init' && a[0]) code = init(a[0], opt('--from', join(ROOT, 'templates', 'ambient', a[0])));
+  else if (cmd === 'init' && a[0]) { const yes = a.includes('--yes'); if (yes) a.splice(a.indexOf('--yes'), 1); code = init(a[0], opt('--from', join(ROOT, 'templates', 'ambient', a[0])), yes); }
   else if (cmd === 'install-hook') code = installHook(resolve(opt('--repo', process.cwd())), opt('--job', 'test-gap'));
   else if (cmd === 'on-commit') code = onCommit(resolve(opt('--repo', process.cwd())), opt('--job', 'test-gap'));
   else if (cmd === 'log') { for (const l of lines(LOG).filter((l) => !a[0] || l.job === a[0])) console.log(`${l.at} ${l.job} ${l.event.slice(0, 12)} by ${l.started_by}: ${l.result}${l.check && !l.check.ok ? ` (${l.check.problems.join('; ')})` : ''} ${l.cost.toFixed(4)} USD`); code = 0; }
