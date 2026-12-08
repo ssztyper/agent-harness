@@ -5,9 +5,13 @@
 // tools costs those tokens in every session, also in the ones that never call it. This lists each source with its
 // bytes (≈ tokens: bytes / 4), largest first, and names the largest raw tool set. It is the upper bound: a client that
 // defers MCP tools until a search asks for them loads less at start, but every tool still costs a search and a turn.
-// Local (stdio) MCP servers are started once and asked for tools/list, because only the server knows its tools; they are
-// servers you configured yourself, but --no-connect skips that. Remote (http/sse) servers are listed as not measured.
-//   node tools/context-audit.mjs [--project <dir>] [--home <dir>] [--mcp-config <file>]... [--no-connect] [--json]
+// By default no server is started: a stdio server is a command, and a project's .mcp.json comes with the clone, so
+// starting it would run whatever the repo's author wrote. --connect starts the stdio servers of your own config
+// (~/.claude.json, enabled plugins, --mcp-config files) and asks each for tools/list, because only the server knows its
+// tools. A project .mcp.json server starts only when you approved it yourself (enabledMcpjsonServers in
+// ~/.claude/settings.json or in this project's entry of ~/.claude.json; the project's own .claude/settings*.json do
+// not count, they come with the clone too) and --connect-project is given. Remote (http/sse) servers are not measured.
+//   node tools/context-audit.mjs [--project <dir>] [--home <dir>] [--mcp-config <file>]... [--connect] [--connect-project] [--json]
 //   node tools/context-audit.mjs ... --without <server>[,<server>]   the same audit as if those servers were removed
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -55,14 +59,32 @@ function plugins(home) {
   return Object.entries(enabled).filter(([id, on]) => on && installed[id]?.[0]?.installPath).map(([id]) => ({ id, path: installed[id][0].installPath }));
 }
 
-/** Every MCP server Main would connect: project .mcp.json, ~/.claude.json (user and this project), enabled plugins, extra files. */
+/** This project's entry in ~/.claude.json, looked up by the given path and by its real path. */
+function projectEntry(user, project) {
+  let real = project; try { real = realpathSync(project); } catch {}
+  return user.projects?.[project] ?? user.projects?.[real] ?? {};
+}
+
+/** Names of project .mcp.json servers the user approved in their own files: enabledMcpjsonServers in
+ * ~/.claude/settings.json or this project's ~/.claude.json entry, minus disabledMcpjsonServers there. Never the
+ * project's .claude/settings*.json, which a cloned repo writes itself. */
+export function approvedProjectServers(project, home) {
+  const user = readJson(join(home, '.claude.json')) ?? {};
+  const sources = [readJson(join(home, '.claude', 'settings.json')) ?? {}, projectEntry(user, project)];
+  const list = (k) => sources.flatMap((s) => (Array.isArray(s[k]) ? s[k] : [])).filter((n) => typeof n === 'string');
+  const off = new Set(list('disabledMcpjsonServers'));
+  return new Set(list('enabledMcpjsonServers').filter((n) => !off.has(n)));
+}
+
+/** Every MCP server Main would connect: project .mcp.json, ~/.claude.json (user and this project), enabled plugins, extra files.
+ * Each carries project: true when it comes from the project's .mcp.json. */
 function servers(project, home, extra) {
   const out = [];
-  const add = (from, map) => { for (const [name, cfg] of Object.entries(map ?? {})) out.push({ name, from, cfg }); };
-  add('.mcp.json', readJson(join(project, '.mcp.json'))?.mcpServers);
+  const add = (from, map, isProject = false) => { for (const [name, cfg] of Object.entries(map ?? {})) out.push({ name, from, cfg, project: isProject }); };
+  add('.mcp.json', readJson(join(project, '.mcp.json'))?.mcpServers, true);
   const user = readJson(join(home, '.claude.json')) ?? {};
   add('~/.claude.json', user.mcpServers);
-  add('~/.claude.json (project)', user.projects?.[project]?.mcpServers);
+  add('~/.claude.json (project)', projectEntry(user, project).mcpServers);
   for (const { id, path } of plugins(home)) {
     const sub = (m) => Object.fromEntries(Object.entries(m ?? {}).map(([k, v]) => [k, JSON.parse(JSON.stringify(v).replaceAll('${CLAUDE_PLUGIN_ROOT}', path))]));
     add(`plugin ${id}`, sub(readJson(join(path, '.mcp.json'))?.mcpServers ?? readJson(join(path, '.mcp.json'))));
@@ -100,17 +122,21 @@ function toolsOf(cfg, timeoutMs = 20000) {
   });
 }
 
-export async function audit({ project, home, extra = [], connect = true, without = [] }) {
+export async function audit({ project, home, extra = [], connect = false, connectProject = false, without = [] }) {
   const rows = [];
   for (const f of [join(home, '.claude', 'CLAUDE.md'), join(project, 'CLAUDE.md'), join(project, '.claude', 'CLAUDE.md'), join(project, 'CLAUDE.local.md')]) rows.push(...memory(f, home));
   rows.push(...listing('skill', join(project, '.claude', 'skills'), 'project'), ...listing('skill', join(home, '.claude', 'skills'), 'user'));
   rows.push(...listing('agent', join(project, '.claude', 'agents'), 'project'), ...listing('agent', join(home, '.claude', 'agents'), 'user'));
   for (const { id, path } of plugins(home)) rows.push(...listing('skill', join(path, 'skills'), `plugin ${id}`), ...listing('agent', join(path, 'agents'), `plugin ${id}`));
+  const approved = approvedProjectServers(project, home);
   for (const s of servers(project, home, extra)) {
     if (without.includes(s.name)) continue;
     const remote = s.cfg.type === 'http' || s.cfg.type === 'sse' || s.cfg.url;
     if (remote) { rows.push({ kind: 'mcp', name: `${s.name} (${s.from})`, bytes: null, note: 'remote: not measured' }); continue; }
-    if (!connect) { rows.push({ kind: 'mcp', name: `${s.name} (${s.from})`, bytes: null, note: 'not started (--no-connect)' }); continue; }
+    const skip = s.project && !approved.has(s.name) ? 'not started (project server, not approved)'
+      : !connect ? 'not started (needs --connect)'
+      : s.project && !connectProject ? 'not started (project server, needs --connect-project)' : null;
+    if (skip) { rows.push({ kind: 'mcp', name: `${s.name} (${s.from})`, bytes: null, note: skip }); continue; }
     const r = await toolsOf(s.cfg);
     rows.push(r.error ? { kind: 'mcp', name: `${s.name} (${s.from})`, bytes: null, note: `not measured: ${r.error}` }
       : { kind: 'mcp', name: `${s.name} (${s.from})`, bytes: r.bytes, tools: r.tools, server: s.name });
@@ -130,7 +156,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const home = resolve(opt('--home', homedir()));
   const without = (opt('--without', '') || '').split(',').filter(Boolean);
   const json = flag('--json');
-  const r = await audit({ project, home, extra, connect: !flag('--no-connect'), without });
+  flag('--no-connect'); // the old opt-out; not starting is now the default
+  const connectProject = flag('--connect-project');
+  const connect = flag('--connect') || connectProject; // --connect-project implies --connect
+  const r = await audit({ project, home, extra, connect, connectProject, without });
   if (json) console.log(JSON.stringify(r, null, 1));
   else {
     console.log(`at start: ${r.total} B ≈ ${r.tokens} tokens${without.length ? ` (without ${without.join(', ')})` : ''}`);
