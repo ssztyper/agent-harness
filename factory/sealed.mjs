@@ -340,6 +340,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       if (cut < 0 && a[0] === '--check') code = offCheck(a.includes('--agent'));
       else code = offCmd.length ? off(offCmd) : (console.log('usage: sealed.mjs off [--] <cmd...>'), 2);
     }
+    else if (['run', 'eval'].includes(cmd) && a[0] && !/^[A-Za-z0-9_-]+$/.test(a[0])) { console.log(`✗ ${JSON.stringify(a[0])}: a name is letters, digits, _ and - only; sealed cases did NOT run`); code = 3; }
     else if (cmd === 'run' && a[0]) code = await runAgent(a[0], repo, opt('--candidate'), runs);
     else if (cmd === 'eval' && a[0]) { const subject = opt('--subject'); code = runEval(a[0], runs, subject, flag('--unwalled')); }
     else if (cmd === 'pin') code = pin();
