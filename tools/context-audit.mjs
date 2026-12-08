@@ -103,6 +103,7 @@ function toolsOf(cfg, timeoutMs = 20000) {
     const finish = (r) => { clearTimeout(timer); try { c.kill(); } catch {} done(r); };
     const timer = setTimeout(() => finish({ error: 'no tools/list answer in time' }), timeoutMs);
     c.on('error', (e) => finish({ error: e.message }));
+    c.on('close', (code) => finish({ error: `exited (${code}) before answering tools/list` }));
     c.stdout.on('data', (d) => {
       buf += d;
       let i;
