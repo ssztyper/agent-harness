@@ -28,6 +28,10 @@ TODO: OS, containers, ports taken, where the project lives.
 - After every task, refusal or failed step, turn what went wrong into one rule where it would have stopped it
   (skill gate, hook, script, this file), with its reason and source, because a lesson only in `SOLUTION.md`
   is not read next time. Each new rule gets one case in `evals/harness.jsonl`.
-- When adding a rule, remove or merge one it makes redundant, because a long file gets skimmed.
+- Fix the class, not the instance: before the rule, search for the same mistake elsewhere and fix those too;
+  the commit says how many, because a bug found once usually has siblings.
+- A rule with no hook, script or eval behind it costs tokens every session: move it into code or drop it.
+  When adding a rule, remove or merge one it makes redundant; `tools/doc-check.mjs` caps this file at 600 words.
+- Write a count or fact in one place and point to it elsewhere, because copies drift.
 - When the human corrects you, save it to memory the same turn, because the next session forgets.
 - Tell the human each change in one line (file + rule); they can veto it.

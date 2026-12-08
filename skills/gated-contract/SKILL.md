@@ -99,7 +99,8 @@ Re-read the whole task page: answers from the owner or product appear there and 
 1. Write `tasks/<id>/SOLUTION.md`: outcome, folder table, steps, what went wrong, lessons.
 2. **Improve the harness:** each snag or refusal becomes one rule where it would have stopped it (a gate
    here, a hook, a script, the project instructions), with its reason and source, plus one case in
-   `evals/harness.jsonl`. Merge or remove rules a newer one makes redundant. Tell the human each change.
+   `evals/harness.jsonl`; search for the same mistake elsewhere first and fix the class, not the instance.
+   Merge or remove rules a newer one makes redundant. Tell the human each change.
 3. Mark the contract **Closed**; leave no stray files.
 
 ## Template · CONTRACT.md
