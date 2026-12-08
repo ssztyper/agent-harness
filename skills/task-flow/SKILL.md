@@ -11,10 +11,10 @@ FAIL means fix that stage. INCOMPLETE means something is missing: get it, never 
 | Stage | Read first | Writes | Gate |
 |---|---|---|---|
 | 1 story | `stages/story.md` | `STORY.md` | `flow-check <dir> story` |
-| 2 spec | `stages/spec.md` | `SPEC.md` (AC-01, AC-02, …) | `flow-check <dir> spec` |
-| 3 plan | `stages/plan.md` | `PLAN.md` (steps with ACs and Edits) | `flow-check <dir> plan` |
+| 2 spec | `stages/spec.md` | `SPEC.md` (ACs, interface, decisions, risks) | `flow-check <dir> spec` |
+| 3 plan | `stages/plan.md` | `PLAN.md` (steps: ACs, Edits, Test, Wave, Depends) | `flow-check <dir> plan` |
 | 4 implement | `stages/implement.md` | code, one step at a time | `flow-check <dir> implement --step N` first; `--done` after the last |
-| 5 verify | `stages/verify.md` | `EVIDENCE.md` | `flow-check <dir> verify` must be PASS |
+| 5 verify | `stages/verify.md` | `EVIDENCE.md` (evidence per AC, an independent review) | `flow-check <dir> verify` must be PASS |
 
 Start: copy `templates/task-flow/*` into `tasks/<id>/` (never over existing files) and read only the current stage's
 file from `stages/`, because the other stages are not needed yet.

@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 // Gates of the task-flow skill, in code: the next stage starts only when this passes for the one before it.
 // A model can skip a stage written in prose; it cannot skip a check that a script runs on the files.
-//   node tools/flow-check.mjs <task-dir> story      STORY.md says who, what and why
-//   node tools/flow-check.mjs <task-dir> spec       SPEC.md has acceptance criteria AC-01.. with unique ids, one sentence each
-//   node tools/flow-check.mjs <task-dir> plan       PLAN.md: every AC has a step, every step names existing ACs and Edits globs
-//   node tools/flow-check.mjs <task-dir> implement --step N   activate step N: its Edits globs become the edit boundary
-//   node tools/flow-check.mjs <task-dir> implement --done     clear the boundary
-//   node tools/flow-check.mjs <task-dir> verify     EVIDENCE.md: every AC has a result and the file it cites
+//   node tools/flow-check.mjs <task-dir> story      STORY.md says who, what, why and what is out of scope
+//   node tools/flow-check.mjs <task-dir> spec       SPEC.md: acceptance criteria AC-01.. (unique, one sentence each); an
+//                                                   Interface kind, and a failure-path AC when people or programs use it;
+//                                                   decisions D-01.. with a reason and the option not taken (a cited
+//                                                   decision record must exist); risks R-01.. each covered by an AC
+//   node tools/flow-check.mjs <task-dir> plan       PLAN.md: every AC has a step, every step names existing ACs, Edits globs
+//                                                   and a Test inside its Edits; Depends only on earlier waves; steps of
+//                                                   one wave never share a file (they may run as parallel workers)
+//   node tools/flow-check.mjs <task-dir> implement --step N   activate step N (its dependencies finished first)
+//   node tools/flow-check.mjs <task-dir> implement --done     finish the active step and clear the boundary
+//   node tools/flow-check.mjs <task-dir> verify     every step finished; EVIDENCE.md: every AC has a result and the file
+//                                                   it cites; a review by someone other than the builder
 // Verdicts: PASS (exit 0); FAIL (exit 1): a check failed or evidence shows a failure; INCOMPLETE (exit 3): evidence is
 // missing, which is not a failure and never a pass; exit 2: bad input.
 // The boundary goes to <task-dir>/.boundary and the active task to <root>/log/flow-active (root: FLOW_ROOT or the cwd);
@@ -32,6 +38,9 @@ export function steps(plan) {
       n: Number(head.match(/^Step\s+(\d+)/i)[1]), title: head.trim(),
       acs: field('ACs').match(AC_ID) ?? [],
       edits: field('Edits').split(',').map((s) => s.trim().replace(/^`|`$/g, '')).filter(Boolean),
+      wave: Number(field('Wave')) || null,
+      depends: [...field('Depends').matchAll(/\d+/g)].map((m) => Number(m[0])),
+      test: field('Test').replace(/^`|`$/g, ''),
     };
   });
 }
@@ -48,12 +57,37 @@ export function evidence(text) {
   }).filter(([id]) => id));
 }
 
+/** Body of a "## <name>" section (case-insensitive), or null. */
+export function section(text, name) {
+  const b = text.split(/^## /m).slice(1).find((x) => x.split('\n')[0].trim().toLowerCase() === name.toLowerCase());
+  return b == null ? null : b.split('\n').slice(1).join('\n');
+}
+const items = (body, prefix) => [...(body ?? '').matchAll(new RegExp(`^\\s*[-*]?\\s*(${prefix}-\\d{2,})\\s*[:.)-]?\\s*(.*)$`, 'gm'))].map((m) => ({ id: m[1], text: m[2].trim() }));
+const KINDS = ['ui', 'api', 'cli', 'job', 'lib', 'none'];
+
+/** Glob match with the boundary guard's rules: ** crosses folders, * and ? do not. */
+export function globMatch(glob, path) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') { re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*'; i += glob[i + 2] === '/' ? 2 : 1; }
+    else if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`).test(path);
+}
+
+/** Literal part of a glob before its first wildcard: two globs may touch the same file when one prefix starts the other. */
+const literal = (g) => g.split(/[*?[{]/)[0];
+export const mayOverlap = (a, b) => { const x = literal(a), y = literal(b); return x.startsWith(y) || y.startsWith(x); };
+
 const verdict = (lines) => (lines.some((l) => l.v === 'FAIL') ? 'FAIL' : lines.some((l) => l.v === 'INCOMPLETE') ? 'INCOMPLETE' : 'PASS');
 
 function story(dir) {
   const t = read(join(dir, 'STORY.md'));
   if (t == null) return [{ v: 'INCOMPLETE', msg: 'STORY.md is missing' }];
-  return ['Who', 'What', 'Why'].map((k) => {
+  return ['Who', 'What', 'Why', 'Out of scope'].map((k) => {
     const line = t.match(new RegExp(`^\\s*[-*]?\\s*\\**${k}\\**:\\s*(.*)$`, 'im'))?.[1]?.trim();
     return line && !/^TODO\b/i.test(line) ? { v: 'PASS', msg: `${k}: ${line.slice(0, 80)}` } : { v: 'FAIL', msg: `no "${k}:" line with an answer` };
   });
@@ -65,12 +99,43 @@ function spec(dir) {
   const acs = criteria(t);
   if (!acs.length) return [{ v: 'FAIL', msg: 'no acceptance criteria (lines "- AC-01: <one testable sentence>")' }];
   const seen = new Set();
-  return acs.map(({ id, text }) => {
+  const out = acs.map(({ id, text }) => {
     if (seen.has(id)) return { v: 'FAIL', msg: `${id} appears twice: ids are stable and unique` };
     seen.add(id);
     if (!text || /^TODO\b/i.test(text)) return { v: 'FAIL', msg: `${id} has no sentence` };
     return { v: 'PASS', msg: `${id} ${text.slice(0, 80)}` };
   });
+  // Interface: who or what uses the change decides which states the spec must name.
+  const kind = (section(t, 'Interface') ?? '').match(/^\s*[-*]?\s*Kind:\s*(\w+)/im)?.[1]?.toLowerCase();
+  if (!kind || !KINDS.includes(kind)) out.push({ v: 'FAIL', msg: `no "## Interface" with "Kind: ${KINDS.join('|')}"` });
+  else if (kind !== 'none' && kind !== 'lib' && !acs.some((a) => /\[(error|refuse|limit)\]/i.test(a.text))) {
+    out.push({ v: 'FAIL', msg: `Kind: ${kind} is used by people or programs: add an AC tagged [error], [refuse] or [limit] for what happens when it goes wrong` });
+  } else out.push({ v: 'PASS', msg: `Interface: ${kind}` });
+  // Decisions: each says why and what was not chosen; a cited record must exist.
+  const dec = section(t, 'Decisions');
+  if (dec == null) out.push({ v: 'FAIL', msg: 'no "## Decisions" section (write "- none" when nothing was decided)' });
+  else {
+    const ds = items(dec, 'D');
+    if (!ds.length && !/^\s*[-*]?\s*none\b/im.test(dec)) out.push({ v: 'FAIL', msg: '"## Decisions" has no D-01 lines and does not say "none"' });
+    for (const d of ds) {
+      if (!/\bbecause\b/i.test(d.text)) out.push({ v: 'FAIL', msg: `${d.id} gives no reason ("because …")` });
+      else if (!/\binstead of\b/i.test(d.text)) out.push({ v: 'FAIL', msg: `${d.id} names no option it did not take ("instead of …")` });
+      else {
+        const rec = d.text.match(/record:\s*`?([^`\s]+)`?/i)?.[1];
+        const root = process.env.FLOW_ROOT || process.cwd();
+        if (rec && !existsSync(resolve(root, rec)) && !existsSync(resolve(dir, rec))) out.push({ v: 'FAIL', msg: `${d.id} cites ${rec}, which does not exist` });
+        else out.push({ v: 'PASS', msg: `${d.id} ${d.text.slice(0, 70)}` });
+      }
+    }
+  }
+  // Risks: each one is covered by an acceptance criterion, so it gets tested.
+  for (const r of items(section(t, 'Risks'), 'R')) {
+    const by = r.text.match(AC_ID) ?? [];
+    const bad = by.filter((a) => !seen.has(a));
+    out.push(!by.length ? { v: 'FAIL', msg: `${r.id} is covered by no AC ("→ AC-03")` }
+      : bad.length ? { v: 'FAIL', msg: `${r.id} names ${bad.join(', ')}, which SPEC.md does not have` } : { v: 'PASS', msg: `${r.id} ← ${by.join(', ')}` });
+  }
+  return out;
 }
 
 function plan(dir) {
@@ -85,6 +150,26 @@ function plan(dir) {
     for (const a of st.acs) if (!ids.has(a)) out.push({ v: 'FAIL', msg: `Step ${st.n} names ${a}, which SPEC.md does not have` });
     if (!st.edits.length || st.edits.some((g) => /^TODO$/i.test(g))) out.push({ v: 'FAIL', msg: `Step ${st.n} has no "Edits:" globs (the files it may change)` });
   }
+  // Waves: no wave means one step after the other. A step depends only on steps of an earlier wave.
+  const waveOf = (st) => st.wave ?? st.n;
+  const byN = new Map(list.map((st) => [st.n, st]));
+  for (const st of list) {
+    for (const d of st.depends) {
+      const dep = byN.get(d);
+      if (!dep) out.push({ v: 'FAIL', msg: `Step ${st.n} depends on Step ${d}, which PLAN.md does not have` });
+      else if (waveOf(dep) >= waveOf(st)) out.push({ v: 'FAIL', msg: `Step ${st.n} (wave ${waveOf(st)}) depends on Step ${d} (wave ${waveOf(dep)}): a dependency belongs to an earlier wave` });
+    }
+    // The step writes its own test: the test file lies inside its Edits, or it says why there is none.
+    if (!st.test) out.push({ v: 'FAIL', msg: `Step ${st.n} has no "Test:" (the test file it adds or changes, or "none: <why>")` });
+    else if (!/^none\b/i.test(st.test) && !st.edits.some((g) => globMatch(g, st.test))) out.push({ v: 'FAIL', msg: `Step ${st.n}: Test ${st.test} is outside its Edits, so the step could not write it` });
+    else if (/^none\b/i.test(st.test) && !/^none\s*[:—-]\s*\S/i.test(st.test)) out.push({ v: 'FAIL', msg: `Step ${st.n}: "Test: none" needs a reason ("none: docs only")` });
+  }
+  // Steps of one wave may run as parallel workers: they must not share a file.
+  for (const a of list) for (const b of list) {
+    if (a.n >= b.n || waveOf(a) !== waveOf(b)) continue;
+    const clash = a.edits.flatMap((x) => b.edits.filter((y) => mayOverlap(x, y)).map((y) => `${x} / ${y}`));
+    if (clash.length) out.push({ v: 'FAIL', msg: `Steps ${a.n} and ${b.n} share wave ${waveOf(a)} and may edit the same files (${clash[0]}): merge them or move one to a later wave` });
+  }
   for (const id of ids) {
     const by = list.filter((st) => st.acs.includes(id)).map((st) => st.n);
     out.push(by.length ? { v: 'PASS', msg: `${id} ← step ${by.join(', ')}` } : { v: 'FAIL', msg: `${id} has no step` });
@@ -96,6 +181,24 @@ function verify(dir) {
   const s = read(join(dir, 'SPEC.md')), e = read(join(dir, 'EVIDENCE.md'));
   if (s == null) return [{ v: 'INCOMPLETE', msg: 'SPEC.md is missing' }];
   const ev = evidence(e ?? '');
+  const extra = [];
+  const p = read(join(dir, 'PLAN.md'));
+  if (p != null) {
+    const open = steps(p).map((st) => st.n).filter((n) => !finished(dir).includes(n));
+    extra.push(open.length ? { v: 'INCOMPLETE', msg: `Step ${open.join(', ')} not finished (implement --done)` } : { v: 'PASS', msg: 'every step finished' });
+  }
+  // A review by someone other than the builder: an agent never grades its own work.
+  const rev = section(e ?? '', 'Review');
+  const filled = (v) => (v && !/^todo\b/.test(v) ? v : undefined);
+  const builtBy = filled((e ?? '').match(/^Built by:\s*(.+)$/im)?.[1]?.trim().toLowerCase());
+  const by = filled(rev?.match(/^By:\s*(.+)$/im)?.[1]?.trim().toLowerCase());
+  const rv = filled(rev?.match(/^Verdict:\s*(\w+)/im)?.[1]?.toLowerCase());
+  if (!rev || !by || !rv) extra.push({ v: 'INCOMPLETE', msg: 'no "## Review" with "By:" and "Verdict: pass|fail|incomplete"' });
+  else if (!builtBy) extra.push({ v: 'INCOMPLETE', msg: 'no "Built by:" line, so the review cannot be shown to be independent' });
+  else if (by === builtBy) extra.push({ v: 'FAIL', msg: `the review is by the builder (${by}): ask another agent or person` });
+  else if (rv === 'fail') extra.push({ v: 'FAIL', msg: `the review by ${by} says fail` });
+  else if (rv !== 'pass') extra.push({ v: 'INCOMPLETE', msg: `the review by ${by} says ${rv}` });
+  else extra.push({ v: 'PASS', msg: `reviewed by ${by}` });
   const nonEmpty = (p) => { const f = resolve(dir, p); return existsSync(f) && statSync(f).isFile() && statSync(f).size > 0 ? f : null; };
   return criteria(s).map(({ id }) => {
     const x = ev[id];
@@ -112,16 +215,26 @@ function verify(dir) {
       if (!/red\/green: fails on the base/.test(t)) return { v: 'INCOMPLETE', msg: `${id}: ${p} is not a tools/redgreen.mjs result` };
     }
     return { v: 'PASS', msg: `${id}: ${cited.join(', ')}` };
-  });
+  }).concat(extra);
 }
+
+const progressFile = (dir) => join(dir, '.progress.json');
+export const finished = (dir) => { try { return JSON.parse(readFileSync(progressFile(dir), 'utf8')).done ?? []; } catch { return []; } };
 
 function implement(dir, step, done, root) {
   const active = join(root, 'log', 'flow-active');
-  if (done) { rmSync(join(dir, '.boundary'), { force: true }); rmSync(active, { force: true }); return [{ v: 'PASS', msg: 'boundary cleared' }]; }
+  if (done) {
+    const b = (() => { try { return JSON.parse(readFileSync(join(dir, '.boundary'), 'utf8')); } catch { return null; } })();
+    if (b) writeFileSync(progressFile(dir), JSON.stringify({ done: [...new Set([...finished(dir), b.step])].sort((x, y) => x - y) }) + '\n');
+    rmSync(join(dir, '.boundary'), { force: true }); rmSync(active, { force: true });
+    return [{ v: 'PASS', msg: b ? `step ${b.step} finished; boundary cleared` : 'no active step; boundary cleared' }];
+  }
   const gate = plan(dir);
   if (verdict(gate) !== 'PASS') return [...gate, { v: 'FAIL', msg: 'the plan gate must pass before a step starts' }];
   const st = steps(read(join(dir, 'PLAN.md'))).find((x) => x.n === step);
   if (!st) return [{ v: 'FAIL', msg: `no Step ${step} in PLAN.md` }];
+  const open = st.depends.filter((d) => !finished(dir).includes(d));
+  if (open.length) return [{ v: 'FAIL', msg: `Step ${step} depends on Step ${open.join(', ')}, not finished yet (implement --done after each step)` }];
   writeFileSync(join(dir, '.boundary'), JSON.stringify({ step: st.n, title: st.title, acs: st.acs, edits: st.edits }, null, 1) + '\n');
   mkdirSync(dirname(active), { recursive: true });
   writeFileSync(active, resolve(dir) + '\n');

@@ -38,10 +38,17 @@ and `.claude/skills/gated-contract`, `.claude/skills/decision-record`, `.claude/
 
 ### task-flow: from story to verified change, checked by code
 
-One skill, five stages: story (who, what, why) → spec (acceptance criteria `AC-01`…, one testable sentence each,
-ids never change) → plan (every AC has a step, every step names its ACs and the only files it may edit) → implement
-(one step at a time; `hooks/boundary-guard.mjs` refuses edits outside the active step) → verify (every AC has a
-result and the file that shows it). `node tools/flow-check.mjs tasks/<id> <stage>` is the gate between stages:
+One skill, five stages, each checked by code before the next starts:
+- **story**: who, what, why, and what is out of scope;
+- **spec**: acceptance criteria `AC-01`… (one testable sentence, ids never change); the interface kind, and for a UI,
+  API, CLI or job at least one criterion for the failure path (`[error]`, `[refuse]`, `[limit]`); decisions with a
+  reason and the option not taken (a cited decision record must exist); every risk covered by a criterion;
+- **plan**: every AC has a step; each step names the only files it may edit and the test it writes inside them;
+  steps of one wave never share a file, so they can run as parallel workers; dependencies sit in earlier waves;
+- **implement**: one step at a time, only after its dependencies finished; `hooks/boundary-guard.mjs` refuses edits
+  outside the active step;
+- **verify**: every step finished, every AC has a result and the file that shows it, and a review by someone other
+  than the builder. `node tools/flow-check.mjs tasks/<id> <stage>` is the gate between stages:
 PASS, FAIL, or INCOMPLETE when evidence is missing, which is never read as a pass. Only the current stage's notes
 are read, so the skill costs one short description at start. `gated-contract` guards what leaves the machine;
 `task-flow` guards building.
@@ -174,7 +181,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/approve.mjs` | Approvals that fit one act, key and command (a fingerprint), the policy's `revision` and a time limit (default 15 min); a bumped revision, an expiry or a second use makes it stale. `workers/phone/decide.sh --grant` records one when the owner taps yes |
 | `tools/mutate.mjs` | Mutation tests for the guards (`outward-guard`, its tool table, `policy`, the shipped policy table, `bound-fetch`, `approve`, `outbox`): each mutant weakens one thing in a throwaway copy and runs the evals that exercise that file; a mutant no eval kills fails the run, unless `evals/mutate-allow.json` names it with the reason it is harmless |
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
-| `tools/flow-check.mjs` | The task-flow gates: story has who/what/why; AC ids unique; every AC has a plan step and every step has ACs and Edits; `implement --step N` sets the edit boundary; verify needs a result and a cited file per AC, and a red/green log that says so. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
+| `tools/flow-check.mjs` | The task-flow gates: story has who/what/why/out of scope; AC ids unique, a failure-path AC for a used interface, decisions with reason and alternative, risks covered; every AC has a plan step, each step has Edits and its own Test, one wave never shares a file, dependencies in earlier waves; `implement --step N` waits for dependencies and sets the edit boundary; verify needs every step finished, a result and a cited file per AC, a red/green log that says so, and a review not by the builder. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
 | `tools/evidence-check.mjs` | Fails a task note or report whose `Shown by:` / `Seen:` cites a file that is missing or empty, or cites none |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |
 | `tools/session-text.py` | Claude Code and Codex session logs (subagents included) → plain text, for recall and audits |
@@ -183,7 +190,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `schedules/harness-review.sh` | Ambient self-improvement: weekly cron runs the evals, a read-only agent reads recent failures and proposes rules to add, merge or remove — each with an eval case; it edits nothing |
 | `factory/` | A small software factory around one focused conversation: `/split` (fork Main into a pane), `/lab` (black-box checks in an isolated tmux lab, quotes verified against the screen), `/agent` (a supporting agent such as the Critic or Memories beside Main, fed by a hook, sending nothing by itself; `keep` saves a memory to KEEP.md), `climb` (same expectations per model, keep the cheapest passing), Domain Agents and events, sealed cases behind an OS wall run on every change, `two-keys` (a version goes live only with a clean result and a person's approval for that exact fingerprint, old version saved), and `lab suggest` (the next agent from repeated friction, pointers checked; builds nothing). See [factory/README.md](factory/README.md) |
 | `templates/` | `CLAUDE.md` (project instructions where every boundary carries its reason), `policy.json`, `secret-hosts.json`, `decision-record.md`, `ROLE.md` (an agent role with startup reads of fresh facts), `SYSTEM-DIFF.md` (what changed, before/after evidence, merge danger, what was not checked) |
-| `evals/harness.jsonl` | 88 cases (73 behaviour, 15 text) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
+| `evals/harness.jsonl` | 91 cases (76 behaviour, 15 text) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
 
 ## Design principles
 
