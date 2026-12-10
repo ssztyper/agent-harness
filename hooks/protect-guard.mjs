@@ -7,7 +7,7 @@
 //   hooks/**, .claude/settings*.json, .claude/skills/<harness skills>/**, .claude/hooks/**, .claude/agents/**, .mcp.json,
 //   evals/**, the checker scripts (tools/eval.mjs, approve.mjs, outbox.mjs, policy.mjs, flow-check.mjs, …, factory/sealed.mjs,
 //   two-keys.mjs, workers/phone/decide.sh), policy tables (templates/policy.json, policy.json, .claude/policy.json), log/approvals.jsonl,
-//   log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl, log/recheck-stop/**, any .boundary or
+//   log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl, log/recheck-stop/**, log/runs-stop/**, any .boundary or
 //   .progress.json; in the home folder: ~/.sealed/** and ~/.claude/settings*.json.
 // Deleting, moving or chmod-ing a folder that holds one of them (rm -rf log, mv hooks x, rm -rf .) is refused too.
 // Paths are compared after symlinks are followed, dangling ones included (a link made now to hooks/new.mjs counts).
@@ -25,15 +25,15 @@ const SKILLS = '{gated-contract,decision-record,task-flow}';
 const IN_PROJECT = [
   'hooks', 'hooks/**', '.claude/settings*.json', `.claude/skills/${SKILLS}/**`, '.claude/hooks/**', '.claude/agents/**', '.mcp.json',
   'evals', 'evals/**', 'templates/policy.json', 'policy.json', '.claude/policy.json',
-  'log/approvals.jsonl', 'log/autonomy.jsonl', 'log/flow-active', 'log/agent-feed/queue-*.jsonl', 'log/recheck-stop', 'log/recheck-stop/**',
+  'log/approvals.jsonl', 'log/autonomy.jsonl', 'log/flow-active', 'log/agent-feed/queue-*.jsonl', 'log/recheck-stop', 'log/recheck-stop/**', 'log/runs-stop', 'log/runs-stop/**',
   '**/.boundary', '**/.progress.json',
   // The checkers the guards and gates trust: an agent that rewrites eval.mjs or approve.mjs passes every check.
-  ...['eval', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check'].map((t) => `tools/${t}.mjs`),
+  ...['eval', 'eval-scope', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check'].map((t) => `tools/${t}.mjs`),
   'factory/sealed.mjs', 'factory/two-keys.mjs', 'workers/phone/decide.sh', 'tools/prepush.sh',
 ];
 const IN_HOME = ['.sealed', '.sealed/**', '.claude/settings*.json'];
 // Folders and files whose parent folders may not be deleted, moved or chmod-ed as a whole.
-const ANCHORS_PROJECT = ['hooks', '.claude/settings.json', '.claude/skills', 'evals', 'templates/policy.json', 'log/approvals.jsonl', 'log/flow-active', 'log/recheck-stop'];
+const ANCHORS_PROJECT = ['hooks', '.claude/settings.json', '.claude/skills', 'evals', 'templates/policy.json', 'log/approvals.jsonl', 'log/flow-active', 'log/recheck-stop', 'log/runs-stop'];
 const ANCHORS_HOME = ['.sealed', '.claude/settings.json'];
 
 /** A path glob as a RegExp: ** crosses folders, * and ? stay inside one, {a,b} picks one. */

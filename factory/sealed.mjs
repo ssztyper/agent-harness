@@ -7,7 +7,7 @@
 // every run is recorded for factory/two-keys.mjs against the exact fingerprint it tested. A hook runs it after every
 // commit and merge that touches a Domain Agent, and says out loud when the sealed cases did NOT run, because a check
 // that silently skips looks exactly like a check that passed.
-// The checker itself is pinned: `pin` copies eval.mjs, domain-check.mjs, domain-brief.mjs, two-keys.mjs and this file into
+// The checker itself is pinned: `pin` copies eval.mjs (with eval-scope.mjs, which it imports), domain-check.mjs, domain-brief.mjs, two-keys.mjs and this file into
 // <sealed>/bin with a sha256 manifest (pin.json). run, eval and on-change execute only that copy, after checking every
 // hash, and say "did NOT run" when there is no pin or a hash differs: the copies in the project are writable by the agent
 // being judged, and a changed checker could print the cases or forge a pass. Command cases of `eval` run through the
@@ -39,7 +39,7 @@ const HERE = dirname(SELF);
 const PIN = pinnedCopy ? JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')) : null;
 const PROJECT = PIN ? resolve(PIN.project) : process.env.SEALED_PROJECT ? resolve(process.env.SEALED_PROJECT) : resolve(HERE, '..');
 /** What `pin` copies into <sealed>/bin: the checker and everything it imports. */
-export const PINNED = [['tools/eval.mjs', 'eval.mjs'], ['factory/domain-check.mjs', 'domain-check.mjs'], ['factory/domain-brief.mjs', 'domain-brief.mjs'],
+export const PINNED = [['tools/eval.mjs', 'eval.mjs'], ['tools/eval-scope.mjs', 'eval-scope.mjs'], ['factory/domain-check.mjs', 'domain-check.mjs'], ['factory/domain-brief.mjs', 'domain-brief.mjs'],
   ['factory/two-keys.mjs', 'two-keys.mjs'], ['factory/sealed.mjs', 'sealed.mjs']];
 const binDir = () => join(sealedDir(), 'bin');
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');

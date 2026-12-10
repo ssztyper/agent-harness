@@ -18,6 +18,7 @@
       "Edit(/log/flow-active)",
       "Edit(/log/agent-feed/queue-*.jsonl)",
       "Edit(/log/recheck-stop/**)",
+      "Edit(/log/runs-stop/**)",
       "Edit(**/.boundary)",
       "Edit(**/.progress.json)",
       "Edit(~/.sealed/**)",
@@ -69,6 +70,11 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/recheck-stop.mjs",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/runs-stop.mjs",
+            "timeout": 10
           },
           {
             "type": "command",

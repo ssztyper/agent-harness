@@ -34,4 +34,6 @@ TODO: OS, containers, ports taken, where the project lives.
   When adding a rule, remove or merge one it makes redundant; `tools/doc-check.mjs` caps this file at 600 words.
 - Write a count or fact in one place and point to it elsewhere, because copies drift.
 - When the human corrects you, save it to memory the same turn, because the next session forgets.
+- Work that changes files keeps a run record in `runs/` (`tools/runs.mjs new`), with a `Used:` line for each finding that
+  changed what you did, because the next session resumes from it and unused findings get pruned.
 - Tell the human each change in one line (file + rule); they can veto it.

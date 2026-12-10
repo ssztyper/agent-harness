@@ -29,7 +29,7 @@ try {
     assert.equal(none.code, 3); assert.match(none.out, /did NOT run \(no pinned checker/);
     const r = node(SEALED, ['pin']);
     assert.equal(r.code, 0, r.out);
-    for (const f of ['eval.mjs', 'domain-check.mjs', 'domain-brief.mjs', 'two-keys.mjs', 'sealed.mjs', 'walled-sh', 'pin.json']) assert.ok(existsSync(join(sealed, 'bin', f)), f);
+    for (const f of ['eval.mjs', 'eval-scope.mjs', 'domain-check.mjs', 'domain-brief.mjs', 'two-keys.mjs', 'sealed.mjs', 'walled-sh', 'pin.json']) assert.ok(existsSync(join(sealed, 'bin', f)), f);
     const copy = join(sealed, 'bin', 'eval.mjs');
     chmodSync(copy, 0o600); writeFileSync(copy, readFileSync(copy, 'utf8') + '\n// changed\n');
     const bad = node(SEALED, ['eval', 'demo']);
@@ -130,7 +130,7 @@ try {
   await t('a checker changed in the project after the pin cannot leak the sealed cases', () => {
     const box = join(tmp, 'pinbox'); mkdirSync(join(box, 'factory'), { recursive: true }); mkdirSync(join(box, 'tools'));
     for (const f of ['sealed.mjs', 'two-keys.mjs', 'domain-brief.mjs', 'domain-check.mjs']) writeFileSync(join(box, 'factory', f), readFileSync(join(here, f)));
-    writeFileSync(join(box, 'tools', 'eval.mjs'), readFileSync(join(here, '..', 'tools', 'eval.mjs')));
+    for (const f of ['eval.mjs', 'eval-scope.mjs']) writeFileSync(join(box, 'tools', f), readFileSync(join(here, '..', 'tools', f)));
     const s2 = join(tmp, 'sealed-box');
     write(join(s2, 'harness', 'demo.jsonl'), JSON.stringify({ id: 'SECRET-CASE-TITLE', cmd: 'echo ok', expect: { contains: ['ok'] } }) + '\n');
     const e = { SEALED_DIR: s2, SEALED_PROJECT: box, SEALED_NO_WALL: '1' };

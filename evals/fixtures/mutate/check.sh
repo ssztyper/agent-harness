@@ -1,7 +1,7 @@
 #!/bin/sh
 # tools/mutate.mjs on a tiny guard: with one eval only the other rule's removal survives (exit 1); a second eval kills it.
 d=$(mktemp -d); mkdir -p $d/tools $d/evals
-cp tools/eval.mjs $d/tools/ && cp evals/fixtures/mutate/g.mjs $d/g.mjs
+cp tools/eval.mjs tools/eval-scope.mjs $d/tools/ && cp evals/fixtures/mutate/g.mjs $d/g.mjs
 printf '[{"file":"g.mjs","cases":["g.mjs"]}]' > $d/targets.json
 echo '{"id":"g-drop","cmd":"node g.mjs \"drop table x\"","expect":{"regex":"^deny"}}' > $d/evals/c.jsonl
 node tools/mutate.mjs --root $d --cases evals/c.jsonl --targets $d/targets.json --jobs 2; echo "first exit=$?"

@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // Eval runner: runs each case's command and scores its output against fixed expectations.
 // usage: node tools/eval.mjs <cases.jsonl> [--out report.json] [--baseline old-report.json] [--timeout 120] [--repeat k]
+//                            [--since <git ref>] [--list]
+// --since <ref> runs only the cases the files changed since <ref> (committed, staged, unstaged, untracked) can affect,
+// by the rules in tools/eval-scope.mjs; a case may set "touches": [globs]. Skipped cases print as SKIP and count
+// for nothing. --list prints each case with run/skip and why, and runs nothing. prepush and CI run every case.
 // A case line: {"id":"c1","cmd":"node tool.mjs x","expect":{"exit":0,"contains":["a"],"absent":["secret"],
 //               "regex":"^ok","maxBytes":1024,"json":[{"path":"result.status","equals":"accepted"}]}}
 // A case that only greps a rule's text carries "kind":"text"; the summary counts behaviour vs text cases,
@@ -17,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 const KNOWN = new Set(['exit', 'contains', 'absent', 'regex', 'maxBytes', 'json', 'incomplete_if']);
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { changedSince, plan } from './eval-scope.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
@@ -30,6 +35,8 @@ const baseline = opt('--baseline');
 const timeout = Number(opt('--timeout', 120)) * 1000;
 const repeat = Number(opt('--repeat', 1));
 if (!Number.isInteger(repeat) || repeat < 1) { console.error('--repeat needs a whole number ≥ 1'); process.exit(2); }
+const since = opt('--since');
+const list = args.includes('--list');
 
 // Read the baseline first: by default it is the same file this run writes its report to.
 const old = baseline ? Object.fromEntries(JSON.parse(readFileSync(baseline, 'utf8')).results.map((r) => [r.id, r.pass])) : null;
@@ -78,7 +85,24 @@ function runK(c) {
   return { ...shown, kind, pass: passes === repeat, incomplete: passes < repeat && runs.filter((r) => !r.pass).every((r) => r.incomplete), ...(repeat > 1 && { runs: repeat, passes, flaky: passes > 0 && passes < repeat }) };
 }
 
-const results = cases.map(runK);
+// --since / --list: decide per case from the changed files; a ref git cannot read is an error, never "nothing changed".
+let selected = cases, skipped = [];
+if (since || list) {
+  let changed = [];
+  if (since) {
+    try { changed = changedSince(since, process.cwd()); } catch { console.error(`--since: git cannot read ${since} here`); process.exit(2); }
+  }
+  const p = since ? plan(cases, changed, process.cwd(), casesFile) : { cases: cases.map((c) => ({ id: c.id, run: true, why: 'no --since: every case runs' })) };
+  if (list) {
+    for (const d of p.cases) console.log(`${d.run ? 'RUN ' : 'SKIP'} ${d.id} · ${d.why}`);
+    console.log(`${p.cases.filter((d) => d.run).length}/${cases.length} would run${since ? ` · ${changed.length} files changed since ${since}` : ''}`);
+    process.exit(0);
+  }
+  const run = new Set(p.cases.filter((d) => d.run).map((d) => d.id));
+  selected = cases.filter((c) => run.has(c.id));
+  skipped = cases.filter((c) => !run.has(c.id)).map((c) => c.id);
+}
+const results = selected.map(runK);
 for (const r of results) {
   const failed = r.checks.filter((x) => !x.ok).map((x) => `${x.name}${x.got !== undefined ? ` (got ${JSON.stringify(x.got)})` : ''}`);
   const label = r.pass ? 'PASS' : r.incomplete ? 'INCOMPLETE' : r.flaky ? 'FLAKY' : 'FAIL';
@@ -89,10 +113,11 @@ const passed = results.filter((r) => r.pass).length;
 const text = results.filter((r) => r.kind === 'text').length;
 const flaky = results.filter((r) => r.flaky).map((r) => r.id);
 const incomplete = results.filter((r) => r.incomplete).length;
-const report = { cases: casesFile, at: new Date().toISOString(), passed, incomplete, total: results.length, behaviour: results.length - text, text, repeat, flaky, results };
+const report = { cases: casesFile, at: new Date().toISOString(), passed, incomplete, total: results.length, behaviour: results.length - text, text, repeat, flaky, ...(since && { since, skipped }), results };
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(report, null, 1));
-console.log(`${passed}/${results.length} passed${incomplete ? ` · ${incomplete} incomplete` : ''} · ${results.length - text} behaviour, ${text} text${repeat > 1 ? ` · pass^${repeat}, flaky [${flaky.join(', ')}]` : ''} · report ${out}`);
+for (const id of skipped) console.log(`SKIP ${id} · not touched since ${since}`);
+console.log(`${passed}/${results.length} passed${incomplete ? ` · ${incomplete} incomplete` : ''}${since ? ` · ${skipped.length} skipped (since ${since})` : ''} · ${results.length - text} behaviour, ${text} text${repeat > 1 ? ` · pass^${repeat}, flaky [${flaky.join(', ')}]` : ''} · report ${out}`);
 
 if (old) {
   const fixed = results.filter((r) => r.pass && old[r.id] === false).map((r) => r.id);
