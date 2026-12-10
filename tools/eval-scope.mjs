@@ -1,16 +1,18 @@
 // Which eval cases a change needs: used by `eval.mjs --since <ref>` and `--list`.
-// A case's scope is its "touches" globs when it has them, otherwise the repo files its command names plus their
-// relative imports (derived). A changed file reaches every case whose scope matches it.
+// A case's scope is its "touches" globs when it has them, otherwise the repo files its command names plus every repo
+// file those files reference, followed through (derived): imports, new URL(..., import.meta.url), and quoted paths
+// such as a test's spawned script or a fixture's tool. A changed file reaches every case whose scope matches it.
 // Safety rules, because a skipped case that should have run is a silent pass:
 //   1. A case whose scope is empty (it names no repo file and has no "touches") always runs.
-//   2. A changed file that no narrow case covers runs every case: nothing says what it affects (a "**" case
-//      covers everything, so it does not count here).
+//   2. A changed file that no case covers by name runs every case: nothing says what it affects. Only exact files
+//      count as cover, and explicit "touches" other than "**"; a folder or wildcard a command happens to name (a
+//      syntax check over tools/*.mjs) still runs its case but vouches for no file.
 //   3. A change to the cases file or to the runner itself runs every case.
 // A case that reads the whole repo (a doc check, a secret scan) says so with "touches": ["**"].
 // This is the fast local loop; tools/prepush.sh and CI still run every case.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, normalize, relative } from 'node:path';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, normalize, relative, resolve } from 'node:path';
 
 const RUNNER = ['tools/eval.mjs', 'tools/eval-scope.mjs'];
 
@@ -42,28 +44,36 @@ export function namedPaths(cmd, root) {
   return [...out];
 }
 
-// Relative imports of a .mjs/.js file, followed through, so a case on a tool also covers the modules it loads.
-function importClosure(file, root, seen = new Set()) {
-  if (seen.has(file) || !/\.(mjs|js)$/.test(file) || !existsSync(join(root, file))) return seen;
+// Every repo file a script references, followed through, so a case on a test also covers the tool the test spawns.
+// A quoted path counts when it exists relative to the script's folder or the repo root; a path built at run time
+// from parts the script does not spell out is missed, and such a case needs "touches".
+const SCRIPT = /\.(mjs|cjs|js|sh|py)$/;
+function refClosure(file, root, seen = new Set()) {
+  if (seen.has(file)) return seen;
   seen.add(file);
+  if (!SCRIPT.test(file) || !existsSync(join(root, file))) return seen;
   const src = readFileSync(join(root, file), 'utf8');
-  for (const m of src.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"](\.{1,2}\/[^'"]+)['"]/g)) {
-    importClosure(normalize(join(dirname(file), m[1])), root, seen);
+  const isFile = (p) => existsSync(join(root, p)) && statSync(join(root, p)).isFile();
+  const found = new Set(namedPaths(src, root).filter((p) => !/[*?]/.test(p) && isFile(p)));
+  for (const m of src.matchAll(/['"`]((?:\.{1,2}\/)?[\w.-]+(?:\/[\w.-]+)*\.(?:mjs|cjs|js|sh|py|json|jsonl|md))['"`]/g)) {
+    for (const cand of [normalize(join(dirname(file), m[1])), normalize(m[1])]) {
+      if (!cand.startsWith('..') && isFile(cand)) { found.add(cand); break; }
+    }
   }
+  for (const f of found) refClosure(f, root, seen);
   return seen;
 }
 
+// globs decide whether the case runs; cover is what it vouches for under safety rule 2.
 export function scopeOf(c, root) {
-  if (Array.isArray(c.touches)) return { globs: c.touches, how: 'touches' };
-  const globs = new Set();
+  if (Array.isArray(c.touches)) return { globs: c.touches, cover: c.touches.filter((g) => g !== '**'), how: 'touches' };
+  const globs = new Set(), cover = new Set();
   for (const p of namedPaths(c.cmd ?? '', root)) {
-    const isDir = !/[*?]/.test(p) && statSync(join(root, p)).isDirectory();
-    if (isDir) globs.add(`${p}/**`);
-    else if (/[*?]/.test(p)) globs.add(p);
-    else for (const f of importClosure(p, root)) globs.add(f);
-    globs.add(p);
+    if (/[*?]/.test(p)) { globs.add(p); continue; }
+    if (statSync(join(root, p)).isDirectory()) { globs.add(`${p}/**`); continue; }
+    for (const f of refClosure(p, root)) { globs.add(f); cover.add(f); }
   }
-  return { globs: [...globs], how: 'derived' };
+  return { globs: [...globs], cover: [...cover], how: 'derived' };
 }
 
 export function changedSince(ref, root) {
@@ -76,13 +86,13 @@ export function changedSince(ref, root) {
 // Returns, per case, whether it runs and why. casesFile is relative to root or absolute.
 export function plan(cases, changed, root, casesFile) {
   const scopes = cases.map((c) => scopeOf(c, root));
-  const casesRel = relative(root, join(root, casesFile));
+  // Both sides through realpath: a cases path given behind a symlink (/var → /private/var) is still this file.
+  const real = (f) => { try { return realpathSync(f); } catch { return f; } };
+  const casesRel = relative(real(root), real(resolve(root, casesFile)));
   const all = (why) => cases.map((c) => ({ id: c.id, run: true, why }));
   const runner = changed.filter((f) => f === casesRel || RUNNER.includes(f));
   if (runner.length) return { cases: all(`runner or cases changed: ${runner.join(', ')}`), uncovered: [] };
-  // A whole-repo case ("**") covers every file by definition, so it says nothing about what a file affects.
-  const narrow = scopes.filter((s) => s.globs.length && !s.globs.includes('**'));
-  const uncovered = changed.filter((f) => !narrow.some((s) => matches(s.globs, f)));
+  const uncovered = changed.filter((f) => !scopes.some((s) => s.cover.length && matches(s.cover, f)));
   if (uncovered.length) return { cases: all(`no case covers: ${uncovered.slice(0, 5).join(', ')}${uncovered.length > 5 ? ' …' : ''}`), uncovered };
   return {
     uncovered,

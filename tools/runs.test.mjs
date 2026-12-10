@@ -1,6 +1,6 @@
 // Checks of tools/runs.mjs and hooks/runs-stop.mjs in a throwaway git repo: a record starts from the prompt with key
 // shapes hidden, check finds a missing section or a "Used" line that names no single finding, used counts uses and
-// lists stale findings, and the Stop hook asks once per session only when work changed without a record.
+// lists stale findings, and the Stop hook asks once per session only when this session's own edits have no record.
 //   node tools/runs.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -11,9 +11,16 @@ import { join } from 'node:path';
 const RUNS = new URL('runs.mjs', import.meta.url).pathname;
 const STOP = new URL('../hooks/runs-stop.mjs', import.meta.url).pathname;
 const root = mkdtempSync(join(tmpdir(), 'runs-'));
+const logs = mkdtempSync(join(tmpdir(), 'runs-transcripts-'));
 const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' });
 const runs = (args, input = '') => spawnSync('node', [RUNS, ...args, '--root', root], { input, encoding: 'utf8' });
-const stop = (session) => spawnSync('node', [STOP], { input: JSON.stringify({ session_id: session }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
+// A transcript in the shape Claude Code writes: one assistant line per tool call.
+const transcript = (session, edits) => {
+  const f = join(logs, `${session.replace(/\W/g, '_')}.jsonl`);
+  writeFileSync(f, edits.map((p) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: join(root, p) } }] } })).join('\n') + '\n');
+  return f;
+};
+const stop = (session, edits = ['app.js']) => spawnSync('node', [STOP], { input: JSON.stringify({ session_id: session, transcript_path: transcript(session, edits) }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
 git('init', '-q');
 writeFileSync(join(root, 'KEEP.md'), [
   '# KEEP', '', '## Findings',
@@ -81,10 +88,17 @@ t('Stop hook: work without a record blocks once per session, then lets the agent
   assert.equal(JSON.parse(stop('../../x').stdout).decision, 'block', 'another session asks again');
   assert.ok(!existsSync(join(root, '..', 'x')), 'a session id cannot write outside log/runs-stop');
 });
+t('Stop hook: a change this session did not make, or a session with no edits, is never asked about', () => {
+  assert.equal(stop('s3', []).stdout, '', 'a read-only session (a headless review) is not asked for a record');
+  assert.equal(stop('s4', ['other.js']).stdout, '', 'app.js changed earlier, not by this session');
+  const none = spawnSync('node', [STOP], { input: JSON.stringify({ session_id: 's5' }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
+  assert.equal(none.stdout, '', 'no transcript: nothing to hold the session to');
+});
 t('Stop hook: broken input never fails the agent', () => {
   const r = spawnSync('node', [STOP], { input: '{not json', encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
 });
 rmSync(root, { recursive: true, force: true });
-console.log(`${n}/7 pass`);
+rmSync(logs, { recursive: true, force: true });
+console.log(`${n}/8 pass`);
