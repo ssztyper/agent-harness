@@ -1,0 +1,12 @@
+{
+  "note": "Checks after each file edit (hooks/after-edit.mjs). Each rule: glob, then format and/or lint as argv lists; {file} is replaced by the edited file's path and nothing runs through a shell. format may change the file; lint output goes back to the agent. Edits to this file ask a person, like every file in hooks/.",
+  "timeoutSeconds": 20,
+  "maxChars": 2000,
+  "rules": [
+    { "glob": "**/*.{mjs,js,cjs}", "lint": ["node", "--check", "{file}"] },
+    { "glob": "**/*.sh", "lint": ["sh", "-n", "{file}"] },
+    { "glob": "**/*.json", "lint": ["node", "-e", "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))", "{file}"] },
+    { "glob": "**/*.jsonl", "lint": ["node", "-e", "require('fs').readFileSync(process.argv[1], 'utf8').split('\\n').forEach((l, i) => { if (l.trim() && !l.startsWith('#')) try { JSON.parse(l) } catch (e) { console.log('line ' + (i + 1) + ': ' + e.message); process.exitCode = 1 } })", "{file}"] },
+    { "glob": "**/*.py", "lint": ["python3", "-I", "-c", "import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])", "{file}"] }
+  ]
+}

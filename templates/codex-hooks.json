@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)\"/hooks/adapt.mjs codex PreToolUse hooks/outward-guard.mjs hooks/protect-guard.mjs hooks/boundary-guard.mjs || { echo \"agent-harness guards did not run, so the call is blocked (fail closed)\" >&2; exit 2; }",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)\"/hooks/adapt.mjs codex PostToolUse hooks/after-edit.mjs",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)\"/hooks/adapt.mjs codex Stop hooks/recheck-stop.mjs hooks/runs-stop.mjs",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

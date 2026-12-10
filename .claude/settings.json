@@ -94,6 +94,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/after-edit.mjs",
+            "timeout": 60
+          }
+        ]
+      }
     ]
   }
 }

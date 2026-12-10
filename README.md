@@ -137,7 +137,7 @@ pressure. This harness moves each important behaviour to the cheapest layer that
   (`node -e`, heredocs) but not what a script file does when run.
 - Text evals (`"kind":"text"`) only prove a rule is written down, not that the agent follows it; the runner
   counts them apart from behaviour evals, and turning them into behaviour evals is the goal.
-- Built for Claude Code; other agent CLIs need an adapter for the hook JSON.
+- Built for Claude Code. Codex runs the same guards through `hooks/adapt.mjs` (`templates/codex-hooks.json`); a call the core would ask about is denied there, because Codex hooks cannot ask. Other CLIs (OpenCode, Cursor, Gemini CLI) have no adapter yet.
 
 ## Architecture
 
@@ -177,6 +177,8 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `hooks/boundary-guard.mjs` | While a task-flow step is active (or a worker has `WORKER_BOUNDARY`), an edit outside the step's `Edits:` globs is refused, by file tools and by recognised shell writes; symlinks are refused; the flow's own state files are never writable; no active step, no effect |
 | `hooks/recheck-stop.mjs` | Before the agent stops, re-fetches the `recheck:` sources of open tasks whose host is listed in `hooks/recheck-hosts.json` (empty by default); blocks (max 3 rounds) when something changed |
 | `hooks/runs-stop.mjs` | When this session's file tools changed files and no run record changed with them, asks once per session for one; off without a `runs/` folder |
+| `hooks/after-edit.mjs` | After each file edit, runs the format and lint steps `hooks/after-edit.json` gives for that file type (argv lists, no shell, time limit) and hands the findings back as context; never blocks |
+| `hooks/adapt.mjs` | Thin adapter: Codex's hook JSON in, the core hooks run unchanged with the matchers from `.claude/settings.json`, Codex's answer out (`apply_patch` split per file, ask → deny, a hook that did not run blocks) |
 | `tools/eval.mjs` | Dependency-free eval runner: shell cases, checks (exit, contains, absent, regex, byte limits, JSON paths), JSON report, `--baseline` → fixed / regressed, `--repeat k` → pass only when all k runs pass (flaky cases named), INCOMPLETE apart from FAIL when a case's evidence did not run (exit 3, or `incomplete_if`), exit 3 when nothing failed, behaviour vs text case count; `--since <ref>` runs only the cases a change can reach (scope from the files a case names and every file they reference, or `touches`; a file no case names, or a runner change, runs all), `--list` says why |
 | `tools/policy.mjs` | Autonomy for agents you build: a JSON table of acts → alone / ask / never; an unknown act asks and a guessed act never runs alone. Module and CLI; example in `templates/policy.json` |
 | `tools/bound-fetch.mjs` | `fetch` with secrets bound to hosts: `{{NAME}}` fills a header only for hosts listed for that name, over https, with redirects not followed; values masked in errors. `--check` answers without network |
@@ -193,7 +195,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `workers/phone/` | Delegate a task to an always-on box as its own session and decide from your phone: `delegate.sh` (a session you can jump into), `decide.sh` (buttons, logged), `job.sh` (one live row for a long run), `gather.mjs` (a sourced context brief and `rules.md` in front of each task). See [workers/phone/README.md](workers/phone/README.md) |
 | `schedules/harness-review.sh` | Ambient self-improvement: weekly cron runs the evals, a read-only agent reads recent failures and proposes rules to add, merge or remove — each with an eval case; it edits nothing |
 | `factory/` | A small software factory around one focused conversation: `/split` (fork Main into a pane), `/lab` (black-box checks in an isolated tmux lab, quotes verified against the screen), `/agent` (a supporting agent such as the Critic or Memories beside Main, fed by a hook, sending nothing by itself; `keep` saves a memory to KEEP.md), `climb` (same expectations per model, keep the cheapest passing), Domain Agents and events, sealed cases behind an OS wall run on every change, `two-keys` (a version goes live only with a clean result and a person's approval for that exact fingerprint, old version saved), and `lab suggest` (the next agent from repeated friction, pointers checked; builds nothing). See [factory/README.md](factory/README.md) |
-| `templates/` | `CLAUDE.md` (project instructions where every boundary carries its reason), `policy.json`, `secret-hosts.json`, `decision-record.md`, `RUN.md` (a run record), `ROLE.md` (an agent role with startup reads of fresh facts), `SYSTEM-DIFF.md` (what changed, before/after evidence, merge danger, what was not checked) |
+| `templates/` | `CLAUDE.md` (project instructions where every boundary carries its reason), `policy.json`, `secret-hosts.json`, `decision-record.md`, `RUN.md` (a run record), `codex-hooks.json` (the guards wired for Codex), `ROLE.md` (an agent role with startup reads of fresh facts), `SYSTEM-DIFF.md` (what changed, before/after evidence, merge danger, what was not checked) |
 | `evals/harness.jsonl` | One case per rule or tool behaviour (`node tools/eval.mjs` prints the count) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
 
 ## Design principles
@@ -209,7 +211,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 ## Roadmap
 
 - More supporting agents grown in the lab (test-gap watcher, notes, migration checker).
-- Adapters for more agent CLIs (Codex, Cursor, Gemini CLI): same guard, their hook format.
+- Adapters for more agent CLIs (OpenCode, Cursor, Gemini CLI): same core hooks, their hook format, as `hooks/adapt.mjs` does for Codex.
 - Ready-made policy packs: "solo dev", "team repo", "agent with payments".
 - A runner template for agents that work tickets alone (event in → policy check → act → ship log).
 - A small dashboard over `log/autonomy.jsonl`: what ran alone, what asked, what was refused.
