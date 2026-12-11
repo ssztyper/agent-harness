@@ -1,0 +1,22 @@
+{
+  "about": "Ticket runner table for tools/claim.mjs. A tier fit is needed for an agent to merge alone, and the runner's policy table (tools/policy.mjs) must allow the act merge as well; anything else asks a person. A tier key claim.mjs does not know is refused, so a typo cannot pass silently. team: logins whose tickets an agent may take; a ticket by anyone else goes to needs-human, because its text comes from outside.",
+  "maxAttempts": 3,
+  "attemptWindowHours": 72,
+  "claimTtlMinutes": 120,
+  "ci": { "maxWaitMinutes": 45 },
+  "team": ["your-login"],
+  "labels": {
+    "ready": "agent:ready",
+    "in-progress": "agent:in-progress",
+    "qa": "agent:qa",
+    "merge-queue": "agent:merge-queue",
+    "done": "agent:done",
+    "claim-reset": "agent:claim-reset",
+    "needs-human": "agent:needs-human"
+  },
+  "automerge": {
+    "tiers": [
+      { "name": "small-team-change", "qa": "approved", "ci": "green", "maxFiles": 10, "authors": "team" }
+    ]
+  }
+}

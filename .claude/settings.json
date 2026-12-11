@@ -19,6 +19,12 @@
       "Edit(/log/agent-feed/queue-*.jsonl)",
       "Edit(/log/recheck-stop/**)",
       "Edit(/log/runs-stop/**)",
+      "Edit(/.claude/skills.lock.json)",
+      "Edit(/.claude/skill-overrides/**)",
+      "Edit(/log/claims.json)",
+      "Edit(/runner.json)",
+      "Edit(/.claude/runner.json)",
+      "Edit(/templates/runner.json)",
       "Edit(**/.boundary)",
       "Edit(**/.progress.json)",
       "Edit(~/.sealed/**)",
@@ -59,6 +65,16 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/factory/domain-brief.mjs",
             "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/skill-gate.mjs || { echo \"skill-gate did not run, so the call is blocked (fail closed)\" >&2; exit 2; }",
+            "timeout": 10
           }
         ]
       }
@@ -103,6 +119,27 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/after-edit.mjs",
             "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/skill-gate.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/hooks/skill-gate.mjs",
+            "timeout": 10
           }
         ]
       }
