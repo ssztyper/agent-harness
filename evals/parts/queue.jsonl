@@ -1,0 +1,10 @@
+{"id":"queue-add-refuses-bad-key-and-existing-key","cmd":"node evals/fixtures/queue/run.mjs add","expect":{"exit":0,"regex":"^add: ok$"}}
+{"id":"queue-ready-goes-through-the-flow-check-gate","cmd":"node evals/fixtures/queue/run.mjs ready","expect":{"exit":0,"regex":"^ready: ok$"}}
+{"id":"queue-pick-fills-slots-and-keeps-overlapping-tasks-apart","cmd":"node evals/fixtures/queue/run.mjs pick","expect":{"exit":0,"regex":"^pick: ok$"}}
+{"id":"queue-concurrent-picks-never-exceed-slots","cmd":"node evals/fixtures/queue/run.mjs concurrent","expect":{"exit":0,"regex":"^concurrent: ok$"}}
+{"id":"queue-pick-dry-changes-nothing","cmd":"node evals/fixtures/queue/run.mjs dry","expect":{"exit":0,"regex":"^dry: ok$"}}
+{"id":"queue-done-failing-card-reworks-and-rework-resumes-branch","cmd":"node evals/fixtures/queue/run.mjs done-rework","expect":{"exit":0,"regex":"^done-rework: ok$"}}
+{"id":"queue-review-lists-cards-and-sent-back-tasks","cmd":"node evals/fixtures/queue/run.mjs review","expect":{"exit":0,"regex":"^review: ok$"}}
+{"id":"queue-accept-needs-a-person-and-an-unmoved-branch","cmd":"node evals/fixtures/queue/run.mjs accept","expect":{"exit":0,"regex":"^accept: ok$"}}
+{"id":"queue-every-transition-logged","cmd":"node evals/fixtures/queue/run.mjs log","expect":{"exit":0,"regex":"^log: ok$"}}
+{"id":"protect-guard-queue-state-only-through-queue-tool","cmd":"sh evals/fixtures/queue/guard.sh hooks/protect-guard.mjs","expect":{"exit":0,"regex":"^tasks/T-1/STATUS deny\\ntasks/T-1/REVIEW.md deny\\nlog/queue.jsonl deny\\nlog/queue/claim-T-1 deny\\ntools/queue.mjs deny\\ntools/verify-run.mjs deny\\ntools/review-card.mjs deny\\ntasks/T-1/TASK.md silent\\ntasks/T-1/notes.md silent\\necho accepted > tasks/T-1/STATUS deny\\nrm -rf log/queue deny\\nmkdir log/queue/claim-T-2 deny\\necho x >> log/queue.jsonl deny\\nnode tools/queue.mjs done T-1 silent$"}}

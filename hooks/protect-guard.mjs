@@ -5,10 +5,12 @@
 // edit its own guard, its evals or the approval log has no guard at all.
 // Protected, relative to the project (CLAUDE_PROJECT_DIR, else the call's cwd) and to the harness this file is in:
 //   hooks/**, .claude/settings*.json, .claude/skills/<harness skills>/**, .claude/hooks/**, .claude/agents/**, .mcp.json,
-//   evals/**, the checker scripts (tools/eval.mjs, approve.mjs, outbox.mjs, policy.mjs, flow-check.mjs, …, factory/sealed.mjs,
-//   two-keys.mjs, workers/phone/decide.sh), policy tables (templates/policy.json, policy.json, .claude/policy.json), log/approvals.jsonl,
-//   log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl, log/recheck-stop/**, log/runs-stop/**, any .boundary or
-//   .progress.json; in the home folder: ~/.sealed/** and ~/.claude/settings*.json.
+//   evals/**, the checker scripts (tools/eval.mjs, approve.mjs, outbox.mjs, policy.mjs, flow-check.mjs, queue.mjs, verify-run.mjs,
+//   review-card.mjs, …, factory/sealed.mjs, two-keys.mjs, workers/phone/decide.sh), policy tables (templates/policy.json,
+//   policy.json, .claude/policy.json), log/approvals.jsonl, log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl,
+//   log/recheck-stop/**, log/runs-stop/**, any .boundary or .progress.json, the task queue's state (tasks/*/STATUS,
+//   tasks/*/REVIEW.md, log/queue.jsonl, log/queue/**: only tools/queue.mjs moves a task, so an agent cannot mark its own
+//   work accepted or forge the human's note); in the home folder: ~/.sealed/** and ~/.claude/settings*.json.
 // Deleting, moving or chmod-ing a folder that holds one of them (rm -rf log, mv hooks x, rm -rf .) is refused too.
 // Paths are compared after symlinks are followed, dangling ones included (a link made now to hooks/new.mjs counts).
 // Shell detection is best effort: a write hidden in a script file or built at run time is not seen.
@@ -26,14 +28,15 @@ const IN_PROJECT = [
   'hooks', 'hooks/**', '.claude/settings*.json', `.claude/skills/${SKILLS}/**`, '.claude/hooks/**', '.claude/agents/**', '.mcp.json',
   'evals', 'evals/**', 'templates/policy.json', 'policy.json', '.claude/policy.json',
   'log/approvals.jsonl', 'log/autonomy.jsonl', 'log/flow-active', 'log/agent-feed/queue-*.jsonl', 'log/recheck-stop', 'log/recheck-stop/**', 'log/runs-stop', 'log/runs-stop/**',
+  'tasks/*/STATUS', 'tasks/*/REVIEW.md', 'log/queue.jsonl', 'log/queue', 'log/queue/**',
   '**/.boundary', '**/.progress.json',
   // The checkers the guards and gates trust: an agent that rewrites eval.mjs or approve.mjs passes every check.
-  ...['eval', 'eval-scope', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check'].map((t) => `tools/${t}.mjs`),
+  ...['eval', 'eval-scope', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check', 'queue', 'verify-run', 'review-card'].map((t) => `tools/${t}.mjs`),
   'factory/sealed.mjs', 'factory/two-keys.mjs', 'workers/phone/decide.sh', 'tools/prepush.sh',
 ];
 const IN_HOME = ['.sealed', '.sealed/**', '.claude/settings*.json'];
 // Folders and files whose parent folders may not be deleted, moved or chmod-ed as a whole.
-const ANCHORS_PROJECT = ['hooks', '.claude/settings.json', '.claude/skills', 'evals', 'templates/policy.json', 'log/approvals.jsonl', 'log/flow-active', 'log/recheck-stop', 'log/runs-stop'];
+const ANCHORS_PROJECT = ['hooks', '.claude/settings.json', '.claude/skills', 'evals', 'templates/policy.json', 'log/approvals.jsonl', 'log/flow-active', 'log/recheck-stop', 'log/runs-stop', 'log/queue.jsonl', 'log/queue'];
 const ANCHORS_HOME = ['.sealed', '.claude/settings.json'];
 
 /** A path glob as a RegExp: ** crosses folders, * and ? stay inside one, {a,b} picks one. */
