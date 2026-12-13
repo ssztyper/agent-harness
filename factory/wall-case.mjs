@@ -5,7 +5,8 @@
 // printed (--absent names what must not appear); it then says out loud that it checked the refusal path instead,
 // because a skipped wall check that prints nothing looks exactly like a passed one. SEALED_REQUIRE_WALL=1 (CI sets it)
 // turns a missing wall into a failure, so a machine that is supposed to have one cannot quietly lose it.
-// SEALED_NO_WALL=1 is the only way to pretend a machine has no wall; nothing here can pretend one exists.
+// SEALED_NO_WALL=1 is the only way to pretend a machine has no wall; nothing here can pretend one exists. It removes the
+// wall, and a sealed result made without it is recorded as unwalled and is not key 1 (factory/two-keys.mjs).
 //   node factory/wall-case.mjs [--absent <text>]... -- <cmd...>
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
