@@ -3,10 +3,12 @@
 // worktree the way an agent would (a change, the task-flow files, a commit, a verify receipt), then `queue done`.
 // Prints "<scenario>: ok" or each broken promise; exit 1 when one broke.
 //   node evals/fixtures/queue/e2e.mjs pass     a change inside Edits → review, card READY FOR REVIEW, listed by review
-//   node evals/fixtures/queue/e2e.mjs stale    a file edited after the receipt → rework, "receipt is for another tree"
+//   node evals/fixtures/queue/e2e.mjs stale    a file broken after the agent's own receipt → done's own verify run fails → rework
 //   node evals/fixtures/queue/e2e.mjs guard    a file under tools/ outside Edits → card blocks (guard-change) → rework
 //   node evals/fixtures/queue/e2e.mjs stray    task-flow files written to the worktree's tasks/T-1 → rework, names them
-// The runner calls `queue done` from inside the worktree, as the brief tells an agent to.
+// The runner calls the main checkout's queue.mjs by its absolute path from inside the worktree, as the brief tells an
+// agent to; done runs the task's Verify itself (the agent's own verify-run is optional and never trusted).
+// The pass and guard scenarios need tools/review-card.mjs to take --task and --verify-args (the card's own fix).
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +25,8 @@ mkdirSync(join(P, 'src'));
 for (const f of ['queue.mjs', 'flow-check.mjs', 'task-file.mjs', 'verify-run.mjs', 'review-card.mjs']) copyFileSync(join(harness, 'tools', f), join(P, 'tools', f));
 writeFileSync(join(P, 'src', 'greet.js'), 'export const greet = (n) => `hello ${n}`;\n');
 writeFileSync(join(P, '.gitignore'), '.worktrees/\n');
+mkdirSync(join(P, 'hooks')); copyFileSync(join(harness, 'hooks', 'protect-guard.mjs'), join(P, 'hooks', 'protect-guard.mjs'));
+mkdirSync(join(P, '.claude')); writeFileSync(join(P, '.claude', 'settings.json'), '{}\n');
 const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
 const g = (...a) => spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd: P, encoding: 'utf8', env: { ...process.env, ...gitEnv } });
 g('init', '-q', '-b', 'main');
@@ -71,11 +75,11 @@ Shown by: \`log/verify-1.log\`
 By: agent-b
 Verdict: pass
 EOF
-${scenario === 'stale' ? "printf '// later\\n' >> src/greet.js" : ':'}
-node tools/queue.mjs done "$QUEUE_KEY" --repo "$wt" || true
+${scenario === 'stale' ? "printf 'export const greet = (n) => n;\\n' > src/greet.js" : ':'}
+node "$QUEUE_MAIN/tools/queue.mjs" done "$QUEUE_KEY" || true
 `);
 
-const env = { ...process.env, ...gitEnv, QUEUE_ROOT: '', QUEUE_SLOTS: '', QUEUE_BY: 'tester', FLOW_ROOT: '', QUEUE_RUNNER: `sh ${runner} {worktree}` };
+const env = { ...process.env, ...gitEnv, QUEUE_ROOT: '', QUEUE_SLOTS: '', QUEUE_BY: 'tester', FLOW_ROOT: '', QUEUE_MAIN: P, QUEUE_RUNNER: `sh ${runner} {worktree}` };
 const Q = (...args) => {
   const r = spawnSync(process.execPath, [join(P, 'tools', 'queue.mjs'), ...args], { cwd: P, encoding: 'utf8', env, input: '' });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
@@ -85,7 +89,8 @@ const read = (f) => (existsSync(join(T, f)) ? readFileSync(join(T, f), 'utf8') :
 const wrong = [];
 const expect = (ok, msg) => { if (!ok) wrong.push(msg); };
 
-let r = Q('add', 'T-1', 'Greeting punctuation', '--goal', 'greet("Ann") returns "hello, Ann!" with a comma and an exclamation mark.', '--edits', 'src/greet.js');
+let r = Q('add', 'T-1', 'Greeting punctuation', '--goal', 'greet("Ann") returns "hello, Ann!" with a comma and an exclamation mark.', '--edits', 'src/greet.js',
+  '--verify', `node -e 'import("./src/greet.js").then(m => process.exit(m.greet("Ann") === "hello, Ann!" ? 0 : 1))'`);
 expect(r.code === 0, `add exit ${r.code}: ${r.out}`);
 r = Q('ready', 'T-1');
 expect(r.code === 0 && /ready: PASS/.test(r.out), `ready exit ${r.code}: ${r.out}`);
@@ -103,9 +108,9 @@ if (scenario === 'pass') {
   expect(!existsSync(join(P, 'log', 'queue', 'claim-T-1')), 'the claim was not given back');
 } else {
   expect(status === 'rework', `STATUS is ${status}, not rework\n${r.out}`);
-  if (scenario !== 'stray') expect(card.startsWith('NOT FOR REVIEW'), `card does not start with NOT FOR REVIEW:\n${card}`);
-  else expect(card === '', 'a card was written for files no gate reads');
-  const why = { stale: 'receipt is for another tree', guard: 'guard-change', stray: "task-flow files in the worktree's tasks/T-1 (STORY.md, SPEC.md, PLAN.md, EVIDENCE.md, log/verify-receipt.json)" }[scenario];
+  if (scenario === 'guard') expect(card.startsWith('NOT FOR REVIEW'), `card does not start with NOT FOR REVIEW:\n${card}`);
+  else expect(card === '', `a card was written although done stopped before the card:\n${card}`);
+  const why = { stale: 'verify: a verify command failed', guard: 'guard-change', stray: "task-flow files in the worktree's tasks/T-1 (STORY.md, SPEC.md, PLAN.md, EVIDENCE.md, log/verify-receipt.json)" }[scenario];
   expect(read('REVIEW.md').includes(why), `REVIEW.md does not say "${why}":\n${read('REVIEW.md')}`);
   if (scenario === 'guard') expect(/\*\*BLOCK\*\* guard-change: `tools\/queue\.mjs`/.test(card), `card has no guard-change block on tools/queue.mjs:\n${card}`);
   expect(/Rework or blocked \(1\):\n- T-1 rework: /.test(rv.out), `review does not list T-1 as rework:\n${rv.out}`);
