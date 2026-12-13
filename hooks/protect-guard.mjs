@@ -9,12 +9,16 @@
 //   review-card.mjs, …, factory/sealed.mjs, two-keys.mjs, workers/phone/decide.sh), policy tables (templates/policy.json,
 //   policy.json, .claude/policy.json), log/approvals.jsonl, log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl,
 //   log/recheck-stop/**, log/runs-stop/**, any .boundary or .progress.json, the task queue's state (tasks/*/STATUS,
-//   tasks/*/REVIEW.md, log/queue.jsonl, log/queue/**: only tools/queue.mjs moves a task, so an agent cannot mark its own
-//   work accepted or forge the human's note), the review card and verify receipt (tasks/*/REVIEW-CARD.md,
-//   tasks/*/log/verify-*: only review-card.mjs and verify-run.mjs write them); in the home folder: ~/.sealed/** and
-//   ~/.claude/settings*.json. When the project is a linked git worktree (an agent started in .worktrees/<KEY> by
-//   tools/queue.mjs), the main checkout it belongs to is protected the same way, because the queue state lives there.
-// The tools themselves are not hooked: `node tools/queue.mjs done` writes STATUS, the card and the log, and is allowed.
+//   tasks/*/REVIEW.md, log/queue.jsonl, log/queue/** with the frozen task copies log/queue/tasks/*.md: only
+//   tools/queue.mjs writes them), the review card and verify receipt (tasks/*/REVIEW-CARD.md, tasks/*/log/verify-*: only
+//   review-card.mjs and verify-run.mjs write them); in the home folder: ~/.sealed/** and ~/.claude/settings*.json.
+//   When the project is a linked git worktree (an agent started in .worktrees/<KEY> by tools/queue.mjs), the main
+//   checkout it belongs to (the common git dir's parent when it is named .git, else its core.worktree, as queue.mjs
+//   finds it) is protected the same way, because the queue state lives there.
+// The tools themselves are not hooked: an agent may run `node tools/queue.mjs done`, which writes STATUS, the card and
+// the log. This hook alone does not stop an agent from accepting its own work or writing the human's note through the
+// tool: queue.mjs does, because accept, rework and block (and ready from rework or blocked) refuse without a person at
+// a terminal typing the KEY, and done runs verify and the card itself.
 // Deleting, moving or chmod-ing a folder that holds one of them (rm -rf log, mv hooks x, rm -rf .) is refused too.
 // Paths are compared after symlinks are followed, dangling ones included (a link made now to hooks/new.mjs counts).
 // Shell detection is best effort: a write hidden in a script file or built at run time is not seen.
@@ -76,16 +80,33 @@ export function bases(project) {
   return { roots: uniq([project, real(project), harness, real(harness), ...main, ...main.map((m) => real(m))]), homes: uniq([home, real(home)]) };
 }
 
-/** The main checkout of a linked git worktree (its .git is a file "gitdir: <main>/.git/worktrees/<name>"), else null:
- * an agent started in .worktrees/<KEY> must not reach the queue state or the checkers of the repo it came from. */
+/** The main checkout of a linked git worktree (its .git is a file "gitdir: <git dir>"), else null: an agent started in
+ * .worktrees/<KEY> must not reach the queue state or the checkers of the repo it came from. The main checkout is the
+ * common git dir's parent when that is named .git, else the common dir's core.worktree (a submodule's .git/modules/x);
+ * with neither (a bare repo, --separate-git-dir) it is not known and only the project itself is protected. */
 export function mainCheckout(dir) {
   try {
     const gitdir = readFileSync(join(dir, '.git'), 'utf8').match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
     if (!gitdir) return null;
     const g = resolve(dir, gitdir);
-    const common = resolve(g, readFileSync(join(g, 'commondir'), 'utf8').trim());
-    return basename(common) === '.git' ? dirname(common) : null;
+    let common = g;
+    try { common = resolve(g, readFileSync(join(g, 'commondir'), 'utf8').trim()); } catch {}
+    if (basename(common) === '.git') return dirname(common);
+    const wt = coreWorktree(common);
+    return wt ? resolve(common, wt) : null;
   } catch { return null; }
+}
+
+/** core.worktree from <git dir>/config, or null. */
+function coreWorktree(gitDir) {
+  let section = '';
+  for (const line of readFileSync(join(gitDir, 'config'), 'utf8').split('\n')) {
+    const s = line.match(/^\s*\[\s*([^\]\s]+)[^\]]*\]/);
+    if (s) { section = s[1].toLowerCase(); continue; }
+    const m = section === 'core' && line.match(/^\s*worktree\s*=\s*(.*?)\s*$/i);
+    if (m) return m[1].replace(/^"(.*)"$/, '$1') || null;
+  }
+  return null;
 }
 
 // CI definitions run with the repository's secrets: an agent's edit there is the shortest way from a prompt to a deploy

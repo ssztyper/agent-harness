@@ -1,5 +1,6 @@
 #!/bin/sh
-# protect-guard keeps agents off the queue's state: prints one word per call (deny, or silent when the hook says nothing).
+# protect-guard keeps agents off the queue's state (the frozen task copy log/queue/tasks/<KEY>.md included; TASK.md
+# itself may stay writable, because pick, done and the card read only that copy): one word per call (deny, or silent).
 #   sh evals/fixtures/queue/guard.sh [path/to/protect-guard.mjs]
 guard=${1:-hooks/protect-guard.mjs}
 p=$(mktemp -d); mkdir -p "$p/tasks/T-1" "$p/log/queue"
@@ -15,7 +16,7 @@ edit tools/verify-run.mjs
 edit tools/review-card.mjs
 edit tasks/T-1/REVIEW-CARD.md
 edit tasks/T-1/log/verify-receipt.json
-edit tasks/T-1/TASK.md
+edit log/queue/tasks/T-1.md
 edit tasks/T-1/notes.md
 bash_ 'echo accepted > tasks/T-1/STATUS'
 bash_ 'rm -rf log/queue'

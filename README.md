@@ -60,10 +60,10 @@ globs, Priority); agents take them as slots free up, each in its own worktree; e
 card; only you accept.
 ```sh
 node tools/queue.mjs add T-1 "Empty password message" --goal "..." --edits "src/login/**"   # draft
-node tools/queue.mjs ready T-1          # ready gate (flow-check) passes → ready
+node tools/queue.mjs ready T-1          # ready gate (flow-check) passes → ready; TASK.md is frozen from here
 node tools/queue.mjs pick --slots 2     # from cron: starts ready tasks in .worktrees/<KEY> on branch task/<KEY>
-node tools/queue.mjs done T-1           # the agent: review card passes → review, else rework with the reason
-node tools/queue.mjs review             # your evening table; then accept T-1 (you type the KEY) or rework T-1 "note"
+node /abs/main/tools/queue.mjs done T-1   # the agent: done runs Verify and the card itself → review, else rework
+node tools/queue.mjs review             # your evening table; then accept T-1 or rework T-1 "note" (you type the KEY)
 ```
 Agents cannot write a task's status, card or receipt (`hooks/protect-guard.mjs`), and nothing is merged or pushed.
 Statuses, gates, cron line, environment variables and known gaps: [docs/queue.md](docs/queue.md).
@@ -203,7 +203,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
 | `tools/flow-check.mjs` | The task-flow gates: ready checks a short TASK.md (title, Goal, Edits inside the repo, every Open answered, no vague words, a `Fix:` per problem); story has who/what/why/out of scope; AC ids unique, a failure-path AC for a used interface, decisions with reason and alternative, risks covered; every AC has a plan step, each step has Edits and its own Test, one wave never shares a file, dependencies in earlier waves; `implement --step N` waits for dependencies and sets the edit boundary; verify needs every step finished, a result and a cited file per AC, a red/green log that says so, and a review not by the builder. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
 | `tools/review-card.mjs` | One review page per task (`REVIEW-CARD.md`): title, Goal, each AC with its result and cited file, `git diff --stat`, commits and risk flags (lockfile, new dependency or a version range, workflow, migration, outside Edits; a guard, tool or eval change outside Edits, a changed `./verify`, a deleted or renamed-away test or an added `.only(`/`.skip(`/`fit(` blocks). Edits come from `--task` (the snapshot frozen at ready). Exit 0 only when flow-check verify passes, the verify receipt matches the tree (`--verify-args` names the command), nothing is uncommitted, the branch has a commit and nothing blocks; else 1 and the card starts `NOT FOR REVIEW` with every reason |
-| `tools/queue.mjs` | The queue-and-review loop: tasks go draft → ready (flow-check gate) → started (a free slot, no overlapping Edits, its own worktree and branch) → review (review-card gate) or rework → accepted only by a person at a terminal; every transition logged |
+| `tools/queue.mjs` | The queue-and-review loop: tasks go draft → ready (flow-check gate) → started (a free slot, no overlapping Edits, its own worktree and branch) → review (done runs the frozen Verify and the review card itself) or rework → accepted, sent back or blocked only by a person at a terminal; every transition logged |
 | `tools/evidence-check.mjs` | Fails a task note or report whose `Shown by:` / `Seen:` cites a file that is missing or empty, or cites none |
 | `tools/verify-run.mjs` | Verify receipt bound to the exact tree: runs a task's verify commands (`--`, `<task-dir>/VERIFY` lines, or `./verify`) with output only in log files, kills each command's process group, hashes the working tree (seeded from HEAD; untracked in, untracked ignored out) in a temporary index before and after, writes `log/verify-receipt.json` with its source and the VERIFY or `./verify` sha256; `check` (or `receiptProblem()`) refuses a failed command, a changed log, a command that edited the tree, a process left running, a changed verify source, a `--` command when the task has its own, a dirty submodule, or a tree that moved since (`--expect-args -- <cmd>` for a trusted caller) |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |
