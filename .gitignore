@@ -13,7 +13,5 @@ log/
 node_modules/
 .DS_Store
 evals/*.report.json
-evals/parts/*.report.json
 jobs/*/history.jsonl
 .worktrees/
-evals/parts/*.report.json
