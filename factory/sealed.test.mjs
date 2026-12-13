@@ -1,6 +1,7 @@
 // Checks of factory/sealed.mjs and factory/two-keys.mjs in throwaway folders, no model calls:
-// both keys or nothing, an edit after the checks breaks both keys, restore, count-only output, a loud "did NOT run",
-// the commit hook, and the OS wall (macOS sandbox-exec or bwrap). A check that needs the wall proves the wall where one
+// both keys or nothing, an edit after the checks breaks both keys, an unwalled run is not key 1, restore, count-only
+// output, a loud "did NOT run", the commit hook, and the OS wall (macOS sandbox-exec or bwrap). A check that needs
+// the wall proves the wall where one
 // works, and the refusal path (exit 3, nothing run, nothing sealed printed) where none does, saying so out loud;
 // SEALED_REQUIRE_WALL=1 (CI) makes a missing wall a failure. A failed check does not stop the others: the summary
 // counts them and the exit is 1.
@@ -134,6 +135,14 @@ try {
     else { refused(r, ['QUESTION', 'SECRET', 'sealed case 1']); assert.equal(reports().length, 0, 'refused, yet the cases ran'); }
     // The same count-only output without the wall, on every machine: only --unwalled runs case commands there.
     counted(node(SEALED, ['eval', 'demo', '--runs', '2', '--subject', live, '--unwalled'], { SEALED_NO_WALL: '1' }));
+  });
+  await t('an unwalled sealed run is recorded as walled:false and is not key 1; SEALED_REQUIRE_WALL=1 refuses --unwalled', () => {
+    const last = readFileSync(join(sealed, 'keys', 'results.jsonl'), 'utf8').trim().split('\n').at(-1);
+    assert.match(last, /"walled":false/);
+    const st = node(KEYS, ['status', live]);
+    assert.match(st.out, /key 1, checks: no.*key 1 needs a walled sealed run/);
+    const req = node(SEALED, ['eval', 'demo', '--runs', '1', '--subject', live, '--unwalled'], { SEALED_NO_WALL: '1', SEALED_REQUIRE_WALL: '1' });
+    assert.equal(req.code, 3, req.out); assert.match(req.out, /SEALED_REQUIRE_WALL=1 refuses --unwalled/); assert.doesNotMatch(req.out, /sealed case 1/);
   });
   await t('a missing sealed folder says out loud that nothing ran (exit 3), never a pass', () => {
     const r = node(SEALED, ['eval', 'demo'], { SEALED_DIR: join(tmp, 'gone') });

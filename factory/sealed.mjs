@@ -11,7 +11,9 @@
 // <sealed>/bin with a sha256 manifest (pin.json). run, eval and on-change execute only that copy, after checking every
 // hash, and say "did NOT run" when there is no pin or a hash differs: the copies in the project are writable by the agent
 // being judged, and a changed checker could print the cases or forge a pass. Command cases of `eval` run through the
-// wall (<sealed>/bin/walled-sh), so the code under test cannot read the sealed folder either. Pin from a version you
+// wall (<sealed>/bin/walled-sh), so the code under test cannot read the sealed folder either; `--unwalled` runs them on a
+// machine without one, and that result is recorded with walled:false, which two-keys never takes as key 1 (refused
+// outright under SEALED_REQUIRE_WALL=1). Pin from a version you
 // trust (after a review, never while an agent works); pin again after the checker changes on purpose.
 //   node factory/sealed.mjs where                                   the sealed folder's path (never its contents)
 //   node factory/sealed.mjs doctor                                  may this machine run a changing agent? exit 3 when it
@@ -212,9 +214,11 @@ function runEval(name, runs, subject, unwalled) {
   const cases = join(dir, 'harness', `${name}.jsonl`);
   const why = unreachable(cases);
   if (why) { console.log(`✗ ${name} · sealed cases did NOT run (${why}); this is not a pass`); return 3; }
+  if (unwalled && process.env.SEALED_REQUIRE_WALL === '1') { console.log(`✗ ${name} · sealed cases did NOT run (SEALED_REQUIRE_WALL=1 refuses --unwalled: this machine must use its wall); this is not a pass`); return 3; }
   const env = { ...process.env };
-  if (wallWorks(wallDirs())) env.EVAL_SHELL = join(HERE, 'walled-sh');
-  else if (unwalled) console.log(`⚠ ${name} · no wall on this machine: case commands run WITHOUT it (--unwalled), so the code under test could read the sealed folder`);
+  const walled = wallWorks(wallDirs());
+  if (walled) env.EVAL_SHELL = join(HERE, 'walled-sh');
+  else if (unwalled) console.log(`⚠ ${name} · no wall on this machine: case commands run WITHOUT it (--unwalled), so the code under test could read the sealed folder; the result is recorded as unwalled and is not key 1`);
   else { console.log(`✗ ${name} · sealed cases did NOT run (case commands need the wall and this machine has none; --unwalled runs them anyway); this is not a pass`); return 3; }
   mkdirSync(join(dir, 'results'), { recursive: true });
   const tally = new Map();
@@ -227,7 +231,7 @@ function runEval(name, runs, subject, unwalled) {
   if (!tally.size) { console.log(`✗ ${name} · sealed cases did NOT run (the eval runner gave no results); this is not a pass`); return 3; }
   for (const [j, passed] of tally) console.log(`${passed === runs ? '✓' : '✗'} ${name} · sealed case ${j + 1} · ${passed} of ${runs} passed`);
   const clean = [...tally.values()].filter((p) => p === runs).length;
-  if (subject) recordResult({ fp: fingerprint(resolve(subject)), subject: resolve(subject), kind: 'eval', name, runs, everyday: { passed: 0, total: 0 }, sealed: { passed: clean, total: tally.size } });
+  if (subject) recordResult({ fp: fingerprint(resolve(subject)), subject: resolve(subject), kind: 'eval', walled, name, runs, everyday: { passed: 0, total: 0 }, sealed: { passed: clean, total: tally.size } });
   return clean === tally.size ? 0 : 1;
 }
 
