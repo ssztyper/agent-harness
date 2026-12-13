@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Gates of the task-flow skill, in code: the next stage starts only when this passes for the one before it.
 // A model can skip a stage written in prose; it cannot skip a check that a script runs on the files.
-//   node tools/flow-check.mjs <task-dir> ready      TASK.md is safe to hand to an unattended agent: a "# title", "Goal:",
-//                                                   "Edits:" globs inside the repo, Priority high|normal|low, every
-//                                                   "Open:" followed by an "Answer:"; no vague words in the Goal or the
-//                                                   SPEC.md ACs (whole words: etc, various, some, properly, fast with no
-//                                                   number ... see VAGUE); each problem line ends in "Fix: ..."
+//   node tools/flow-check.mjs <task-dir> ready      TASK.md is safe to hand to an unattended agent (parsed by
+//                                                   tools/task-file.mjs): a "# title", one "Goal:", "Edits:" globs inside
+//                                                   the repo (no placeholder, not the whole repo), at most one Priority
+//                                                   high|normal|low and one "Verify: <command>", every "Open...:" followed
+//                                                   by an "Answer:"; no vague words in the Goal or the SPEC.md ACs (whole
+//                                                   words: etc, various, some, properly, fast with no number and unit ...
+//                                                   see VAGUE in task-file.mjs); each problem line ends in "Fix: ..."
 //   node tools/flow-check.mjs <task-dir> story      STORY.md says who, what, why and what is out of scope
 //   node tools/flow-check.mjs <task-dir> spec       SPEC.md: acceptance criteria AC-01.. (unique, one sentence each); an
 //                                                   Interface kind, and a failure-path AC when people or programs use it;
@@ -25,6 +27,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTask, vagueHits, VAGUE, visibleLines } from './task-file.mjs';
 
 const AC_ID = /\bAC-\d{2,}\b/g;
 const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null);
@@ -89,91 +92,54 @@ export const mayOverlap = (a, b) => { const x = literal(a), y = literal(b); retu
 
 const verdict = (lines) => (lines.some((l) => l.v === 'FAIL') ? 'FAIL' : lines.some((l) => l.v === 'INCOMPLETE') ? 'INCOMPLETE' : 'PASS');
 
-// Ready: a short human task (TASK.md) an unattended agent can start without asking anything.
-const NAME_CASES = 'name the cases (list them)';
-const SAY_WHAT = 'say what exactly, as a check someone can run';
-/** Vague words: a regex over one line (whole words; case-insensitive unless noted) and the fix an agent can apply. */
-export const VAGUE = [
-  [/\betc\b\.?/i, 'etc', NAME_CASES], [/\band so on\b/i, 'and so on', NAME_CASES], [/\band more\b/i, 'and more', NAME_CASES],
-  [/\bvarious\b/i, 'various', NAME_CASES], [/\bsome\b/i, 'some', NAME_CASES],
-  [/\bhandl(?:e|es|ing)\s+(?:all\s+)?edge\s+cases\b/i, 'handle edge cases', NAME_CASES],
-  [/\bappropriate(?:ly)?\b/i, 'appropriate', SAY_WHAT], [/\bproperly\b/i, 'properly', SAY_WHAT],
-  [/\bas needed\b/i, 'as needed', 'say when, and what then'], [/\bif possible\b/i, 'if possible', 'say whether it is required'],
-  [/\breasonabl[ey]\b/i, 'reasonable', 'give a number or a rule'], [/\brobust\b/i, 'robust', 'name the failures it must survive'],
-  [/\buser-friendly\b/i, 'user-friendly', SAY_WHAT], [/\bnice\b/i, 'nice', SAY_WHAT],
-  [/\bshould work\b/i, 'should work', 'name the command and the output that show it works'],
-  // TODO/TBD only in capitals, so a "todo list" app is not vague.
-  [/\b(?:TODO|TBD|FIXME)\b/, 'TODO', 'fill it in, or ask it as an "Open:" line'],
-];
-const SPEED = /\b(?:fast|faster|quick|quickly)\b/i;
+// Ready: a short human task (TASK.md) an unattended agent can start without asking anything. The fields come from
+// tools/task-file.mjs, the parser queue and review-card use too, so the gate checks what they act on.
+export { VAGUE, vagueHits };
 
-/** Vague-word hits in one line: [{word, fix}]. "fast"/"quick" count only when their sentence in the paragraph (default:
- * the line) has no number. */
-export function vagueHits(line, paragraph = line) {
-  const hits = VAGUE.filter(([re]) => re.test(line)).map(([, word, fix]) => ({ word, fix }));
-  const unnumbered = paragraph.split(/(?<=[.;!?])\s+/).some((x) => SPEED.test(x) && !/\d/.test(x));
-  if (SPEED.test(line) && unnumbered) hits.push({ word: line.match(SPEED)[0].toLowerCase(), fix: 'give a number ("under 200 ms")' });
-  return hits;
+/** Acceptance criteria of a SPEC.md for the vague-word scan: "- AC-01:", "- **AC-01**:", "| AC-01 |", "### AC-01:",
+ * each with its wrapped continuation lines. [{id, lines: [{n, text}]}]. The spec stage keeps its own criteria(). */
+export function specCriteria(specMd) {
+  const START = /^\s*(?:[-*+]\s+|#{1,6}\s+|\|\s*)?(?:\*\*|__)?(AC-\d{2,})(?:\*\*|__)?\s*[:.)|-]?\s*(?:\*\*|__)?\s*(.*)$/;
+  const out = [];
+  let cur = null;
+  for (const l of visibleLines(specMd)) {
+    const m = l.text.match(START);
+    if (m) {
+      const table = /^\s*\|/.test(l.text);
+      cur = { id: m[1], lines: [{ n: l.n, text: table ? m[2].replace(/\|/g, ' ') : m[2] }], heading: /^\s*#/.test(l.text) };
+      out.push(cur);
+      if (table) cur = null;
+    } else if (!cur || l.hidden) continue;
+    else if (/^\s{0,3}#/.test(l.text) || /^\s*\|/.test(l.text)) cur = null;
+    else if (!l.text.trim()) { if (!cur.heading) cur = null; }
+    else if (!cur.heading && /^[-*+]\s/.test(l.text)) cur = null;
+    else cur.lines.push({ n: l.n, text: l.text });
+  }
+  return out;
 }
 
-const FIELD = /^\s*[-*]?\s*\**(Goal|Edits|Priority|Open|Answer)\**:\s*(.*)$/i;
-const unset = (s) => !s || /^TODO\b/i.test(s);
-
 /**
- * Problems of a TASK.md (and the SPEC.md acceptance criteria, when given) as verdict lines {v, msg}.
- * INCOMPLETE: something is missing; FAIL: something is there but vague or malformed. Every non-PASS line ends in "Fix:".
+ * Problems of a TASK.md (and the SPEC.md acceptance criteria, when given) as verdict lines {v, msg}, on top of
+ * parseTask(). INCOMPLETE: something is missing; FAIL: something is there but vague or malformed. Every non-PASS line
+ * ends in "Fix:".
  */
 export function readyProblems(taskMd, specMd = null) {
   if (taskMd == null) return [{ v: 'INCOMPLETE', msg: 'TASK.md is missing. Fix: copy templates/task-flow/TASK.md into the task folder and fill it in' }];
-  // HTML comments are notes for the writer (the template's optional example), not fields.
-  const lines = taskMd.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).split('\n');
+  const t = parseTask(taskMd);
   const out = [];
-  const title = lines.map((l) => l.match(/^#\s+(.*\S)\s*$/)?.[1]).find(Boolean);
-  if (unset(title)) out.push({ v: 'INCOMPLETE', msg: 'no "# <title>" line. Fix: add a first line "# <what changes, in a few words>"' });
-  else out.push({ v: 'PASS', msg: `title: ${title.slice(0, 80)}` });
-  // Fields in order, with their line numbers; Goal continues over the following plain lines (one paragraph).
-  const fields = [];
-  lines.forEach((l, i) => {
-    const m = l.match(FIELD);
-    if (m) fields.push({ k: m[1].toLowerCase(), val: m[2].trim(), lines: [{ n: i + 1, text: m[2] }] });
-    else if (fields.at(-1)?.k === 'goal' && l.trim() && !/^#/.test(l) && fields.at(-1).lines.at(-1).n === i) fields.at(-1).lines.push({ n: i + 1, text: l });
-  });
-  const goal = fields.find((f) => f.k === 'goal');
-  if (!goal || unset(goal.val)) out.push({ v: 'INCOMPLETE', msg: 'no "Goal:" line. Fix: add "Goal: <what is true when the task is done>", one paragraph' });
-  else {
-    const before = out.length;
-    const para = goal.lines.map((x) => x.text).join(' ');
-    for (const { n, text } of goal.lines) for (const h of vagueHits(text, para)) out.push({ v: 'FAIL', msg: `TASK.md:${n} vague word "${h.word}" in Goal. Fix: ${h.fix}` });
-    if (out.length === before) out.push({ v: 'PASS', msg: `Goal: ${goal.lines.map((x) => x.text.trim()).join(' ').slice(0, 80)}` });
-  }
-  const editFields = fields.filter((f) => f.k === 'edits');
-  const globs = editFields.flatMap((f) => f.val.split(',').map((s) => s.trim().replace(/^`|`$/g, '')).filter((g) => g && !/^TODO$/i.test(g)));
-  if (!globs.length) out.push({ v: 'INCOMPLETE', msg: 'no "Edits:" line with a glob. Fix: add "Edits: src/area/**, test/area.test.js", the only files the task may change' });
-  for (const g of globs) {
-    if (/^(?:\/|~|[A-Za-z]:[\\/]|\\)/.test(g)) out.push({ v: 'FAIL', msg: `Edits glob "${g}" is absolute. Fix: write it relative to the repo root` });
-    else if (g.split(/[\\/]/).includes('..')) out.push({ v: 'FAIL', msg: `Edits glob "${g}" leaves the repo (..). Fix: name a path inside the repo` });
-  }
-  if (globs.length && !out.some((l) => l.v === 'FAIL' && l.msg.startsWith('Edits'))) out.push({ v: 'PASS', msg: `Edits: ${globs.join(', ')}` });
-  for (const p of fields.filter((f) => f.k === 'priority')) {
-    if (!['high', 'normal', 'low'].includes(p.val.toLowerCase())) out.push({ v: 'FAIL', msg: `TASK.md:${p.lines[0].n} Priority "${p.val}" is not high, normal or low. Fix: write one of them, or drop the line (normal)` });
-  }
-  // Open questions: each one answered on the next field line, and asked once.
-  const asked = new Map();
-  fields.forEach((f, i) => {
-    if (f.k !== 'open') return;
-    const n = f.lines[0].n;
-    const key = f.val.toLowerCase().replace(/[\s?.!]+/g, ' ').trim();
-    if (asked.has(key)) out.push({ v: 'FAIL', msg: `TASK.md:${n} Open question repeats line ${asked.get(key)}: "${f.val.slice(0, 60)}". Fix: keep one of them` });
-    else asked.set(key, n);
-    const next = fields[i + 1];
-    if (next?.k !== 'answer' || unset(next.val) || /^TBD\b/i.test(next.val)) out.push({ v: 'INCOMPLETE', msg: `TASK.md:${n} Open question has no answer: "${f.val.slice(0, 60)}". Fix: add "Answer: <text>" on the next line` });
-  });
+  const about = (f) => t.problems.filter((p) => p.field === f);
+  const lines = (ps) => ps.map((p) => ({ v: p.level, msg: `${p.line ? `TASK.md:${p.line} ` : ''}${p.msg}. Fix: ${p.fix}` }));
+  out.push(...(about('title').length ? lines(about('title')) : [{ v: 'PASS', msg: `title: ${t.title.slice(0, 80)}` }]));
+  out.push(...(about('goal').length ? lines(about('goal')) : [{ v: 'PASS', msg: `Goal: ${t.goal.slice(0, 80)}` }]));
+  out.push(...(about('edits').length ? lines(about('edits')) : [{ v: 'PASS', msg: `Edits: ${t.edits.join(', ')}` }]));
+  out.push(...lines(t.problems.filter((p) => !['title', 'goal', 'edits'].includes(p.field))));
+  if (t.verify && !about('verify').length) out.push({ v: 'PASS', msg: `Verify: ${t.verify.slice(0, 80)}` });
   // Acceptance criteria of a SPEC.md, when the task has one, are held to the same words.
   if (specMd != null) {
-    specMd.split('\n').forEach((l, i) => {
-      const m = l.match(/^\s*[-*]?\s*(AC-\d{2,})\s*[:.)-]?\s*(.*)$/);
-      if (m) for (const h of vagueHits(m[2])) out.push({ v: 'FAIL', msg: `SPEC.md:${i + 1} vague word "${h.word}" in ${m[1]}. Fix: ${h.fix}` });
-    });
+    for (const ac of specCriteria(specMd)) {
+      const para = ac.lines.map((x) => x.text.trim()).join(' ');
+      for (const { n, text } of ac.lines) for (const h of vagueHits(text, para)) out.push({ v: 'FAIL', msg: `SPEC.md:${n} vague word "${h.word}" in ${ac.id}. Fix: ${h.fix}` });
+    }
   }
   return out;
 }
