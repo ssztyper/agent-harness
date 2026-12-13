@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 // Gates of the task-flow skill, in code: the next stage starts only when this passes for the one before it.
 // A model can skip a stage written in prose; it cannot skip a check that a script runs on the files.
+//   node tools/flow-check.mjs <task-dir> ready      TASK.md is safe to hand to an unattended agent: a "# title", "Goal:",
+//                                                   "Edits:" globs inside the repo, Priority high|normal|low, every
+//                                                   "Open:" followed by an "Answer:"; no vague words in the Goal or the
+//                                                   SPEC.md ACs (whole words: etc, various, some, properly, fast with no
+//                                                   number ... see VAGUE); each problem line ends in "Fix: ..."
 //   node tools/flow-check.mjs <task-dir> story      STORY.md says who, what, why and what is out of scope
 //   node tools/flow-check.mjs <task-dir> spec       SPEC.md: acceptance criteria AC-01.. (unique, one sentence each); an
 //                                                   Interface kind, and a failure-path AC when people or programs use it;
@@ -83,6 +88,99 @@ const literal = (g) => g.split(/[*?[{]/)[0];
 export const mayOverlap = (a, b) => { const x = literal(a), y = literal(b); return x.startsWith(y) || y.startsWith(x); };
 
 const verdict = (lines) => (lines.some((l) => l.v === 'FAIL') ? 'FAIL' : lines.some((l) => l.v === 'INCOMPLETE') ? 'INCOMPLETE' : 'PASS');
+
+// Ready: a short human task (TASK.md) an unattended agent can start without asking anything.
+const NAME_CASES = 'name the cases (list them)';
+const SAY_WHAT = 'say what exactly, as a check someone can run';
+/** Vague words: a regex over one line (whole words; case-insensitive unless noted) and the fix an agent can apply. */
+export const VAGUE = [
+  [/\betc\b\.?/i, 'etc', NAME_CASES], [/\band so on\b/i, 'and so on', NAME_CASES], [/\band more\b/i, 'and more', NAME_CASES],
+  [/\bvarious\b/i, 'various', NAME_CASES], [/\bsome\b/i, 'some', NAME_CASES],
+  [/\bhandl(?:e|es|ing)\s+(?:all\s+)?edge\s+cases\b/i, 'handle edge cases', NAME_CASES],
+  [/\bappropriate(?:ly)?\b/i, 'appropriate', SAY_WHAT], [/\bproperly\b/i, 'properly', SAY_WHAT],
+  [/\bas needed\b/i, 'as needed', 'say when, and what then'], [/\bif possible\b/i, 'if possible', 'say whether it is required'],
+  [/\breasonabl[ey]\b/i, 'reasonable', 'give a number or a rule'], [/\brobust\b/i, 'robust', 'name the failures it must survive'],
+  [/\buser-friendly\b/i, 'user-friendly', SAY_WHAT], [/\bnice\b/i, 'nice', SAY_WHAT],
+  [/\bshould work\b/i, 'should work', 'name the command and the output that show it works'],
+  // TODO/TBD only in capitals, so a "todo list" app is not vague.
+  [/\b(?:TODO|TBD|FIXME)\b/, 'TODO', 'fill it in, or ask it as an "Open:" line'],
+];
+const SPEED = /\b(?:fast|faster|quick|quickly)\b/i;
+
+/** Vague-word hits in one line: [{word, fix}]. "fast"/"quick" count only when their sentence in the paragraph (default:
+ * the line) has no number. */
+export function vagueHits(line, paragraph = line) {
+  const hits = VAGUE.filter(([re]) => re.test(line)).map(([, word, fix]) => ({ word, fix }));
+  const unnumbered = paragraph.split(/(?<=[.;!?])\s+/).some((x) => SPEED.test(x) && !/\d/.test(x));
+  if (SPEED.test(line) && unnumbered) hits.push({ word: line.match(SPEED)[0].toLowerCase(), fix: 'give a number ("under 200 ms")' });
+  return hits;
+}
+
+const FIELD = /^\s*[-*]?\s*\**(Goal|Edits|Priority|Open|Answer)\**:\s*(.*)$/i;
+const unset = (s) => !s || /^TODO\b/i.test(s);
+
+/**
+ * Problems of a TASK.md (and the SPEC.md acceptance criteria, when given) as verdict lines {v, msg}.
+ * INCOMPLETE: something is missing; FAIL: something is there but vague or malformed. Every non-PASS line ends in "Fix:".
+ */
+export function readyProblems(taskMd, specMd = null) {
+  if (taskMd == null) return [{ v: 'INCOMPLETE', msg: 'TASK.md is missing. Fix: copy templates/task-flow/TASK.md into the task folder and fill it in' }];
+  // HTML comments are notes for the writer (the template's optional example), not fields.
+  const lines = taskMd.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).split('\n');
+  const out = [];
+  const title = lines.map((l) => l.match(/^#\s+(.*\S)\s*$/)?.[1]).find(Boolean);
+  if (unset(title)) out.push({ v: 'INCOMPLETE', msg: 'no "# <title>" line. Fix: add a first line "# <what changes, in a few words>"' });
+  else out.push({ v: 'PASS', msg: `title: ${title.slice(0, 80)}` });
+  // Fields in order, with their line numbers; Goal continues over the following plain lines (one paragraph).
+  const fields = [];
+  lines.forEach((l, i) => {
+    const m = l.match(FIELD);
+    if (m) fields.push({ k: m[1].toLowerCase(), val: m[2].trim(), lines: [{ n: i + 1, text: m[2] }] });
+    else if (fields.at(-1)?.k === 'goal' && l.trim() && !/^#/.test(l) && fields.at(-1).lines.at(-1).n === i) fields.at(-1).lines.push({ n: i + 1, text: l });
+  });
+  const goal = fields.find((f) => f.k === 'goal');
+  if (!goal || unset(goal.val)) out.push({ v: 'INCOMPLETE', msg: 'no "Goal:" line. Fix: add "Goal: <what is true when the task is done>", one paragraph' });
+  else {
+    const before = out.length;
+    const para = goal.lines.map((x) => x.text).join(' ');
+    for (const { n, text } of goal.lines) for (const h of vagueHits(text, para)) out.push({ v: 'FAIL', msg: `TASK.md:${n} vague word "${h.word}" in Goal. Fix: ${h.fix}` });
+    if (out.length === before) out.push({ v: 'PASS', msg: `Goal: ${goal.lines.map((x) => x.text.trim()).join(' ').slice(0, 80)}` });
+  }
+  const editFields = fields.filter((f) => f.k === 'edits');
+  const globs = editFields.flatMap((f) => f.val.split(',').map((s) => s.trim().replace(/^`|`$/g, '')).filter((g) => g && !/^TODO$/i.test(g)));
+  if (!globs.length) out.push({ v: 'INCOMPLETE', msg: 'no "Edits:" line with a glob. Fix: add "Edits: src/area/**, test/area.test.js", the only files the task may change' });
+  for (const g of globs) {
+    if (/^(?:\/|~|[A-Za-z]:[\\/]|\\)/.test(g)) out.push({ v: 'FAIL', msg: `Edits glob "${g}" is absolute. Fix: write it relative to the repo root` });
+    else if (g.split(/[\\/]/).includes('..')) out.push({ v: 'FAIL', msg: `Edits glob "${g}" leaves the repo (..). Fix: name a path inside the repo` });
+  }
+  if (globs.length && !out.some((l) => l.v === 'FAIL' && l.msg.startsWith('Edits'))) out.push({ v: 'PASS', msg: `Edits: ${globs.join(', ')}` });
+  for (const p of fields.filter((f) => f.k === 'priority')) {
+    if (!['high', 'normal', 'low'].includes(p.val.toLowerCase())) out.push({ v: 'FAIL', msg: `TASK.md:${p.lines[0].n} Priority "${p.val}" is not high, normal or low. Fix: write one of them, or drop the line (normal)` });
+  }
+  // Open questions: each one answered on the next field line, and asked once.
+  const asked = new Map();
+  fields.forEach((f, i) => {
+    if (f.k !== 'open') return;
+    const n = f.lines[0].n;
+    const key = f.val.toLowerCase().replace(/[\s?.!]+/g, ' ').trim();
+    if (asked.has(key)) out.push({ v: 'FAIL', msg: `TASK.md:${n} Open question repeats line ${asked.get(key)}: "${f.val.slice(0, 60)}". Fix: keep one of them` });
+    else asked.set(key, n);
+    const next = fields[i + 1];
+    if (next?.k !== 'answer' || unset(next.val) || /^TBD\b/i.test(next.val)) out.push({ v: 'INCOMPLETE', msg: `TASK.md:${n} Open question has no answer: "${f.val.slice(0, 60)}". Fix: add "Answer: <text>" on the next line` });
+  });
+  // Acceptance criteria of a SPEC.md, when the task has one, are held to the same words.
+  if (specMd != null) {
+    specMd.split('\n').forEach((l, i) => {
+      const m = l.match(/^\s*[-*]?\s*(AC-\d{2,})\s*[:.)-]?\s*(.*)$/);
+      if (m) for (const h of vagueHits(m[2])) out.push({ v: 'FAIL', msg: `SPEC.md:${i + 1} vague word "${h.word}" in ${m[1]}. Fix: ${h.fix}` });
+    });
+  }
+  return out;
+}
+
+function ready(dir) {
+  return readyProblems(read(join(dir, 'TASK.md')), read(join(dir, 'SPEC.md')));
+}
 
 function story(dir) {
   const t = read(join(dir, 'STORY.md'));
@@ -242,7 +340,7 @@ function implement(dir, step, done, root) {
 }
 
 export function check(dir, stage, { step, done, root = process.env.FLOW_ROOT || process.cwd() } = {}) {
-  const fn = { story, spec, plan, verify }[stage];
+  const fn = { ready, story, spec, plan, verify }[stage];
   if (fn) return fn(dir);
   if (stage === 'implement') return implement(dir, step, done, root);
   return null;
@@ -255,11 +353,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const done = a.includes('--done');
   const [dir, stage] = a.filter((x) => x !== '--done');
   if (!dir || !existsSync(dir) || (stage === 'implement' && !done && !Number.isInteger(step))) {
-    console.log('usage: flow-check.mjs <task-dir> story|spec|plan|verify   |   <task-dir> implement --step N | --done');
+    console.log('usage: flow-check.mjs <task-dir> ready|story|spec|plan|verify   |   <task-dir> implement --step N | --done');
     process.exit(2);
   }
   const lines = check(resolve(dir), stage, { step, done });
-  if (!lines) { console.log(`unknown stage ${stage}: story, spec, plan, implement, verify`); process.exit(2); }
+  if (!lines) { console.log(`unknown stage ${stage}: ready, story, spec, plan, implement, verify`); process.exit(2); }
   for (const l of lines) console.log(`${l.v.padEnd(10)} ${l.msg}`);
   const v = verdict(lines);
   console.log(`${stage}: ${v}`);
