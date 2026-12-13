@@ -79,7 +79,6 @@ export function treeHash(taskDir, repoDir) {
   const top = repoTop(repoDir);
   if (!top) throw new Error(`not a git repo: ${repoDir}`);
   const left = leftOut(taskDir, top);
-  const excludes = left.map((p) => p.replace(':(top,', ':(top,exclude,'));
   const tmp = mkdtempSync(join(tmpdir(), 'verify-index-'));
   try {
     const env = { GIT_INDEX_FILE: join(tmp, 'index') };
@@ -88,14 +87,15 @@ export function treeHash(taskDir, repoDir) {
     let head = null;
     try { head = git(top, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']); } catch { /* no commit yet */ }
     git(top, head ? ['read-tree', head] : ['read-tree', '--empty'], env);
-    if (head) {
-      const drop = spawnSync('git', ['ls-files', '-z', '--', ...left], { cwd: top, env: { ...cleanEnv(), ...env }, encoding: 'utf8', maxBuffer: 64 << 20 });
-      if (drop.stdout) {
-        const r = spawnSync('git', ['update-index', '--force-remove', '-z', '--stdin'], { cwd: top, env: { ...cleanEnv(), ...env }, input: drop.stdout });
-        if (r.status !== 0) throw new Error(`git update-index: ${String(r.stderr).trim().split('\n')[0]}`);
-      }
+    // Add everything, then drop the left-out paths from the index. Exclude pathspecs in `git add` fail when one names a
+    // path under an ignored folder (log/ is ignored in most installs), so the paths are removed after the add instead.
+    git(top, ['add', '-A', '--', ':(top)'], env);
+    const drop = spawnSync('git', ['ls-files', '-z', '--', ...left], { cwd: top, env: { ...cleanEnv(), ...env }, encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (drop.status !== 0) throw new Error(`git ls-files: ${String(drop.stderr).trim().split('\n')[0]}`);
+    if (drop.stdout) {
+      const r = spawnSync('git', ['update-index', '--force-remove', '-z', '--stdin'], { cwd: top, env: { ...cleanEnv(), ...env }, input: drop.stdout });
+      if (r.status !== 0) throw new Error(`git update-index: ${String(r.stderr).trim().split('\n')[0]}`);
     }
-    git(top, ['add', '-A', '--', ':(top)', ...excludes], env);
     return git(top, ['write-tree'], env);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
