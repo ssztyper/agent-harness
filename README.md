@@ -56,21 +56,17 @@ are read, so the skill costs one short description at start. `gated-contract` gu
 ### Queue and review: many short tasks in the morning, one card each in the evening
 
 `tools/queue.mjs` runs the loop around task-flow. You write short tasks (`tasks/<KEY>/TASK.md`: title, Goal, Edits
-globs, Priority); agents take them as slots free up; each finished task waits as one review card; only you accept.
+globs, Priority); agents take them as slots free up, each in its own worktree; each finished task waits as one review
+card; only you accept.
 ```sh
 node tools/queue.mjs add T-1 "Empty password message" --goal "..." --edits "src/login/**"   # draft
-node tools/queue.mjs ready T-1        # the ready gate (flow-check) passes → ready
-node tools/queue.mjs pick --slots 2   # starts ready tasks whose Edits do not overlap a running one, each in
-                                      # .worktrees/<KEY> on branch task/<KEY>, with QUEUE_RUNNER or delegate.sh
-node tools/queue.mjs done T-1         # (the agent) review card passes → review, else rework with the reason
-node tools/queue.mjs review           # your evening table: cards, diff stats, tasks sent back or blocked
-node tools/queue.mjs accept T-1       # you, at a terminal, type the KEY; prints the merge commands, merges nothing
-node tools/queue.mjs rework T-1 "note"   # back to ready on the same branch, note in REVIEW.md
+node tools/queue.mjs ready T-1          # ready gate (flow-check) passes → ready
+node tools/queue.mjs pick --slots 2     # from cron: starts ready tasks in .worktrees/<KEY> on branch task/<KEY>
+node tools/queue.mjs done T-1           # the agent: review card passes → review, else rework with the reason
+node tools/queue.mjs review             # your evening table; then accept T-1 (you type the KEY) or rework T-1 "note"
 ```
-Every transition is a line in `log/queue.jsonl`; `hooks/protect-guard.mjs` keeps agents off `STATUS`, `REVIEW.md` and
-the queue log, so a task's state is what the queue decided. `install.sh` adds `.worktrees/` to your `.gitignore`.
-One task folder: `tasks/<KEY>/` in the main checkout holds the queue state, the agent's task-flow files, the verify
-receipt and the card; the worktree holds only the change (see the header of `tools/queue.mjs`).
+Agents cannot write a task's status, card or receipt (`hooks/protect-guard.mjs`), and nothing is merged or pushed.
+Statuses, gates, cron line, environment variables and known gaps: [docs/queue.md](docs/queue.md).
 
 ### See it work in 30 seconds
 

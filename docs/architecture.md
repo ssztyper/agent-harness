@@ -24,6 +24,14 @@
    one thing per try.
 6. **Improve.** Each snag becomes a rule in the layer that would have stopped it, plus an eval case.
 
+## Queue-and-review loop
+
+Many short tasks run unattended and wait for one person's evening review. `tools/queue.mjs` moves each task
+draft → ready → started → review → accepted (or rework, blocked); every move passes a gate in code (flow-check ready,
+a free slot with no overlapping Edits, the verify receipt and review card), and only a person at a terminal accepts.
+Each task works in its own git worktree; its notes, receipt and card stay in `tasks/<KEY>/` in the main checkout,
+where `hooks/protect-guard.mjs` keeps agents off the status files. Details: [queue.md](queue.md).
+
 ## Delegation
 
 ```
