@@ -5,7 +5,7 @@
 // edit its own guard, its evals or the approval log has no guard at all.
 // Protected, relative to the project (CLAUDE_PROJECT_DIR, else the call's cwd) and to the harness this file is in:
 //   hooks/**, .claude/settings*.json, .claude/skills/<harness skills>/**, .claude/hooks/**, .claude/agents/**, .mcp.json,
-//   evals/**, the checker scripts (tools/eval.mjs, approve.mjs, outbox.mjs, policy.mjs, flow-check.mjs, queue.mjs, verify-run.mjs,
+//   evals/**, the checker scripts (tools/eval.mjs, approve.mjs, outbox.mjs, policy.mjs, flow-check.mjs, task-file.mjs, queue.mjs, verify-run.mjs,
 //   review-card.mjs, …, factory/sealed.mjs, two-keys.mjs, workers/phone/decide.sh), policy tables (templates/policy.json,
 //   policy.json, .claude/policy.json), log/approvals.jsonl, log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl,
 //   log/recheck-stop/**, log/runs-stop/**, any .boundary or .progress.json, the task queue's state (tasks/*/STATUS,
@@ -35,7 +35,7 @@ const IN_PROJECT = [
   'tasks/*/STATUS', 'tasks/*/REVIEW.md', 'tasks/*/REVIEW-CARD.md', 'tasks/*/log/verify-*', 'log/queue.jsonl', 'log/queue', 'log/queue/**',
   '**/.boundary', '**/.progress.json',
   // The checkers the guards and gates trust: an agent that rewrites eval.mjs or approve.mjs passes every check.
-  ...['eval', 'eval-scope', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check', 'queue', 'verify-run', 'review-card'].map((t) => `tools/${t}.mjs`),
+  ...['eval', 'eval-scope', 'approve', 'outbox', 'policy', 'flow-check', 'task-file', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check', 'queue', 'verify-run', 'review-card'].map((t) => `tools/${t}.mjs`),
   'factory/sealed.mjs', 'factory/two-keys.mjs', 'workers/phone/decide.sh', 'tools/prepush.sh',
 ];
 const IN_HOME = ['.sealed', '.sealed/**', '.claude/settings*.json'];

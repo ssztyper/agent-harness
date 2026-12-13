@@ -69,7 +69,8 @@ sequenceDiagram
 
 ## Daily routine
 
-Morning, write tasks. Each one is a short `tasks/<KEY>/TASK.md` (a `# title`, `Goal:`, `Edits:` globs, `Priority:`).
+Morning, write tasks. Each one is a short `tasks/<KEY>/TASK.md` (a `# title`, `Goal:`, `Edits:` globs, `Priority:`, and
+optionally `Verify: <command>`, the one command `queue done` runs for the receipt).
 A KEY looks like `T-12` (capital letters and digits, a dash, a number; at most 24 characters).
 
 ```sh
@@ -115,10 +116,13 @@ rework when the worktree has its own `tasks/<KEY>` with task-flow files in it, b
 
 ## What each gate checks
 
-- **ready** (`tools/flow-check.mjs <dir> ready`): a `# title`; a `Goal:`; `Edits:` globs that are relative and stay
-  inside the repo; `Priority` is high, normal or low; every `Open:` has an `Answer:` on the next line; no vague
-  words (etc, various, properly, `fast` with no number, TODO...) in the Goal or in `SPEC.md` ACs. Exit 0 PASS,
-  1 FAIL, 3 INCOMPLETE (something missing); only PASS moves the task.
+- **ready** (`tools/flow-check.mjs <dir> ready`; TASK.md is read by `tools/task-file.mjs`, the one parser the queue
+  and review card use too): a `# title`; one `Goal:`; `Edits:` globs (every Edits line) that are relative, stay inside
+  the repo after brace expansion and are not a placeholder or `**` alone; at most one `Priority` (high, normal or
+  low) and one `Verify:`; every `Open...:` has an `Answer:` on the next line (`?` or `unknown` is no answer); no vague
+  words (etc, various, properly, many, simple, `fast` with no number and unit, TODO...) in the Goal or in `SPEC.md`
+  ACs. Lines in HTML comments or fenced code are not fields. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE (something missing);
+  only PASS moves the task.
 - **verify receipt** (`tools/verify-run.mjs <dir> --repo <worktree> -- <test command>`, or the lines of
   `<dir>/VERIFY`, or `./verify`): runs each command with output only in `<dir>/log/verify-<n>.log`, hashes the
   working tree (untracked in, ignored out) before and after, and writes `<dir>/log/verify-receipt.json`. It does not
@@ -140,7 +144,7 @@ rework when the worktree has its own `tasks/<KEY>` with task-flow files in it, b
 `hooks/protect-guard.mjs` refuses file tools and recognised shell writes (`>`, `tee`, `sed -i`, `cp`, `mv`, `rm`,
 `node -e` writes...) on: `tasks/*/STATUS`, `tasks/*/REVIEW.md`, `tasks/*/REVIEW-CARD.md`, `tasks/*/log/verify-*`,
 `log/queue.jsonl`, `log/queue/**`, the checkers (`tools/queue.mjs`, `tools/flow-check.mjs`, `tools/verify-run.mjs`,
-`tools/review-card.mjs` and others), `hooks/**`, `evals/**` and settings. Deleting or moving a folder that holds them
+`tools/review-card.mjs`, `tools/task-file.mjs` and others), `hooks/**`, `evals/**` and settings. Deleting or moving a folder that holds them
 is refused too. An agent started in `.worktrees/<KEY>` is held to the same rules for the main checkout. Running the
 tools is allowed: that is how `done` writes the card and the status. `HARNESS_MAINTAINER=1` in the environment Claude
 Code was started with turns the hook off for a person maintaining the harness.

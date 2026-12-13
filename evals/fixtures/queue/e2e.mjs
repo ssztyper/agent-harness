@@ -20,7 +20,7 @@ const box = realpathSync(mkdtempSync(join(tmpdir(), 'queue-e2e-')));
 const P = join(box, 'p');
 mkdirSync(join(P, 'tools'), { recursive: true });
 mkdirSync(join(P, 'src'));
-for (const f of ['queue.mjs', 'flow-check.mjs', 'verify-run.mjs', 'review-card.mjs']) copyFileSync(join(harness, 'tools', f), join(P, 'tools', f));
+for (const f of ['queue.mjs', 'flow-check.mjs', 'task-file.mjs', 'verify-run.mjs', 'review-card.mjs']) copyFileSync(join(harness, 'tools', f), join(P, 'tools', f));
 writeFileSync(join(P, 'src', 'greet.js'), 'export const greet = (n) => `hello ${n}`;\n');
 writeFileSync(join(P, '.gitignore'), '.worktrees/\n');
 const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };

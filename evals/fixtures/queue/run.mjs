@@ -14,7 +14,7 @@ const box = realpathSync(mkdtempSync(join(tmpdir(), 'queue-')));
 const H = join(box, 'h'), P = join(box, 'p'), RUNS = join(box, 'runs');
 mkdirSync(join(H, 'tools'), { recursive: true });
 mkdirSync(RUNS);
-for (const f of ['queue.mjs', 'flow-check.mjs']) copyFileSync(join(repo, 'tools', f), join(H, 'tools', f));
+for (const f of ['queue.mjs', 'flow-check.mjs', 'task-file.mjs']) copyFileSync(join(repo, 'tools', f), join(H, 'tools', f));
 writeFileSync(join(H, 'tools', 'review-card.mjs'), `import { writeFileSync } from 'node:fs';
 const dir = process.argv[2];
 if (process.env.STUB_CARD === 'pass') { writeFileSync(dir + '/REVIEW-CARD.md', '# Card\\nDiff: 2 files changed, 3 insertions(+)\\n'); console.log('card ok'); }
