@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readyProblems } from './flow-check.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const FLOW = join(here, 'flow-check.mjs'), GUARD = join(here, '..', 'hooks', 'boundary-guard.mjs'), EVAL = join(here, 'eval.mjs');
@@ -36,6 +37,17 @@ try {
     assert.equal(flow('spec').code, 1);
     assert.equal(flow('plan').code, 1);
     assert.equal(flow('verify').code, 3);
+  });
+  t('ready: the TASK.md template is INCOMPLETE; readyProblems flags vague words and keeps the commented example out', () => {
+    const r = flow('ready');
+    assert.equal(r.code, 1, 'the untouched SPEC.md template holds TODO'); assert.match(r.out, /INCOMPLETE no "Goal:" line/);
+    assert.doesNotMatch(r.out, /Open question/, 'the commented Open/Answer example is not a field');
+    const ok = '# Totals\nGoal: a day with no refunds shows 0.\nEdits: src/report/**\n';
+    assert.deepEqual(readyProblems(ok).filter((l) => l.v !== 'PASS'), []);
+    const bad = readyProblems(ok.replace('shows 0.', 'shows 0, etc.\nand loads quickly'));
+    assert.deepEqual(bad.map((l) => l.msg.match(/TASK.md:(\d) vague word "(\w+)"/)?.slice(1).join(' ')).filter(Boolean), ['2 etc', '3 quickly']);
+    assert.ok(bad.every((l) => l.v === 'PASS' || /Fix: /.test(l.msg)));
+    assert.equal(readyProblems(ok.replace('shows 0', 'shows 0 for some days'), '- AC-01: someone sees a todo list').filter((l) => l.v === 'FAIL').length, 1);
   });
   t('story: who, what, why and out of scope answered passes; no boundary fails', () => {
     w('STORY.md', '- Who: a shop owner\n- What: sees refunds per day\n- Why: refunds are checked by hand today\n');
