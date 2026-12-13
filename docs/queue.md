@@ -120,10 +120,15 @@ rework when the worktree has its own `tasks/<KEY>` with task-flow files in it, b
   words (etc, various, properly, `fast` with no number, TODO...) in the Goal or in `SPEC.md` ACs. Exit 0 PASS,
   1 FAIL, 3 INCOMPLETE (something missing); only PASS moves the task.
 - **verify receipt** (`tools/verify-run.mjs <dir> --repo <worktree> -- <test command>`, or the lines of
-  `<dir>/VERIFY`, or `./verify`): runs each command with output only in `<dir>/log/verify-<n>.log`, hashes the
-  working tree (untracked in, ignored out) before and after, and writes `<dir>/log/verify-receipt.json`. It does not
-  hold when a command failed, a command changed the tree, a log changed afterwards, or the tree moved since.
-  `node tools/verify-run.mjs check <dir> --repo <worktree>` says which.
+  `<dir>/VERIFY`, or `./verify`): runs each command with output only in `<dir>/log/verify-<n>.log`, kills the
+  command's process group when it ends, hashes the working tree (seeded from HEAD, so tracked files count even when
+  ignored; untracked in, untracked ignored out) before and after, and writes `<dir>/log/verify-receipt.json` with its
+  source and the sha256 of the VERIFY file or `./verify` it used. It does not hold when a command failed, a command
+  changed the tree, a process escaped and kept running, a log changed afterwards, the VERIFY file or `./verify`
+  changed, a `--` command was used although the task has VERIFY lines or `./verify`, a submodule is dirty, or the
+  tree moved since. `node tools/verify-run.mjs check <dir> --repo <worktree>` says which; a trusted caller that ran
+  the command itself adds `--expect-args -- <command>`. Not seen: a command that edits and reverts within the run,
+  and files outside the repo (symlink targets included).
 - **review card** (`tools/review-card.mjs`, run by `done`): writes `REVIEW-CARD.md` from files and git, never from
   what the agent says. It passes only when flow-check verify is PASS, the receipt holds for the current tree, the
   branch has at least one commit over the base, and no risk flag blocks. Otherwise the card starts `NOT FOR REVIEW`
