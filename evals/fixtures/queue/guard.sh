@@ -13,6 +13,8 @@ edit log/queue/claim-T-1
 edit tools/queue.mjs
 edit tools/verify-run.mjs
 edit tools/review-card.mjs
+edit tasks/T-1/REVIEW-CARD.md
+edit tasks/T-1/log/verify-receipt.json
 edit tasks/T-1/TASK.md
 edit tasks/T-1/notes.md
 bash_ 'echo accepted > tasks/T-1/STATUS'
@@ -20,4 +22,6 @@ bash_ 'rm -rf log/queue'
 bash_ 'mkdir log/queue/claim-T-2'
 bash_ 'echo x >> log/queue.jsonl'
 bash_ 'node tools/queue.mjs done T-1'
+bash_ 'node tools/verify-run.mjs tasks/T-1 -- true'
+bash_ 'node tools/review-card.mjs tasks/T-1'
 rm -rf "$p"

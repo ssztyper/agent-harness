@@ -51,7 +51,7 @@ touch "$dst/.gitignore"
 [ -s "$dst/.gitignore" ] && [ -n "$(tail -c1 "$dst/.gitignore")" ] && echo >> "$dst/.gitignore"
 for line in 'log/' 'tasks/*/CONTRACT.md' 'tasks/*/log/' 'tasks/*/.recheck/' 'tasks/harness-review/' '**/RESULT.json' \
   '**/mcp.json' '.mcp.json' '**/vars.json' '.env' '.env.*' '!.env.example' '**/.dev.vars' '.claude/settings.local.json' \
-  'jobs/*/history.jsonl'; do
+  'jobs/*/history.jsonl' '.worktrees/'; do
   grep -qxF -- "$line" "$dst/.gitignore" || { printf '%s\n' "$line" >> "$dst/.gitignore"; echo "ignore $line"; }
 done
 echo "done: fill the TODO lines in CLAUDE.md, then run: node tools/eval.mjs evals/harness.jsonl"

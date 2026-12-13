@@ -10,14 +10,18 @@
 //   policy.json, .claude/policy.json), log/approvals.jsonl, log/autonomy.jsonl, log/flow-active, log/agent-feed/queue-*.jsonl,
 //   log/recheck-stop/**, log/runs-stop/**, any .boundary or .progress.json, the task queue's state (tasks/*/STATUS,
 //   tasks/*/REVIEW.md, log/queue.jsonl, log/queue/**: only tools/queue.mjs moves a task, so an agent cannot mark its own
-//   work accepted or forge the human's note); in the home folder: ~/.sealed/** and ~/.claude/settings*.json.
+//   work accepted or forge the human's note), the review card and verify receipt (tasks/*/REVIEW-CARD.md,
+//   tasks/*/log/verify-*: only review-card.mjs and verify-run.mjs write them); in the home folder: ~/.sealed/** and
+//   ~/.claude/settings*.json. When the project is a linked git worktree (an agent started in .worktrees/<KEY> by
+//   tools/queue.mjs), the main checkout it belongs to is protected the same way, because the queue state lives there.
+// The tools themselves are not hooked: `node tools/queue.mjs done` writes STATUS, the card and the log, and is allowed.
 // Deleting, moving or chmod-ing a folder that holds one of them (rm -rf log, mv hooks x, rm -rf .) is refused too.
 // Paths are compared after symlinks are followed, dangling ones included (a link made now to hooks/new.mjs counts).
 // Shell detection is best effort: a write hidden in a script file or built at run time is not seen.
 // Maintainer switch: HARNESS_MAINTAINER=1 in the environment Claude Code was started with (your shell, or "env" in
 // .claude/settings.local.json, which is itself protected) turns this hook off, so a human can maintain the harness.
 // An agent cannot set it: the variable is read from the hook's own environment, not from the command.
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +32,7 @@ const IN_PROJECT = [
   'hooks', 'hooks/**', '.claude/settings*.json', `.claude/skills/${SKILLS}/**`, '.claude/hooks/**', '.claude/agents/**', '.mcp.json',
   'evals', 'evals/**', 'templates/policy.json', 'policy.json', '.claude/policy.json',
   'log/approvals.jsonl', 'log/autonomy.jsonl', 'log/flow-active', 'log/agent-feed/queue-*.jsonl', 'log/recheck-stop', 'log/recheck-stop/**', 'log/runs-stop', 'log/runs-stop/**',
-  'tasks/*/STATUS', 'tasks/*/REVIEW.md', 'log/queue.jsonl', 'log/queue', 'log/queue/**',
+  'tasks/*/STATUS', 'tasks/*/REVIEW.md', 'tasks/*/REVIEW-CARD.md', 'tasks/*/log/verify-*', 'log/queue.jsonl', 'log/queue', 'log/queue/**',
   '**/.boundary', '**/.progress.json',
   // The checkers the guards and gates trust: an agent that rewrites eval.mjs or approve.mjs passes every check.
   ...['eval', 'eval-scope', 'approve', 'outbox', 'policy', 'flow-check', 'mutate', 'redgreen', 'bound-fetch', 'evidence-check', 'records-check', 'doc-check', 'queue', 'verify-run', 'review-card'].map((t) => `tools/${t}.mjs`),
@@ -68,7 +72,20 @@ export function bases(project) {
   const harness = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const home = process.env.HOME || homedir();
   const uniq = (xs) => [...new Set(xs)];
-  return { roots: uniq([project, real(project), harness, real(harness)]), homes: uniq([home, real(home)]) };
+  const main = [project, harness].map(mainCheckout).filter(Boolean);
+  return { roots: uniq([project, real(project), harness, real(harness), ...main, ...main.map((m) => real(m))]), homes: uniq([home, real(home)]) };
+}
+
+/** The main checkout of a linked git worktree (its .git is a file "gitdir: <main>/.git/worktrees/<name>"), else null:
+ * an agent started in .worktrees/<KEY> must not reach the queue state or the checkers of the repo it came from. */
+export function mainCheckout(dir) {
+  try {
+    const gitdir = readFileSync(join(dir, '.git'), 'utf8').match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
+    if (!gitdir) return null;
+    const g = resolve(dir, gitdir);
+    const common = resolve(g, readFileSync(join(g, 'commondir'), 'utf8').trim());
+    return basename(common) === '.git' ? dirname(common) : null;
+  } catch { return null; }
 }
 
 // CI definitions run with the repository's secrets: an agent's edit there is the shortest way from a prompt to a deploy

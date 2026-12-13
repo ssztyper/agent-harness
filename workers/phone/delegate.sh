@@ -46,6 +46,9 @@ How to work (delegated from your laptop, the human is away from the keyboard and
 - For a run longer than a minute, wrap it: workers/phone/job.sh \"<title>\" <command...>
 - Follow CLAUDE.md (no outward action without a yes: ask it with workers/phone/decide.sh). When done, end with one line: DONE: <what is true now>."
 # The brief goes on stdin, not in argv: argv shows in every process list on the box (ps), and the brief quotes code.
-printf '%s' "$brief" | agent-deck launch "$root" -t "$name" -c claude --trust-folder --message-file - >/dev/null
+# Started by tools/queue.mjs, the session opens in the task's worktree (QUEUE_WORKTREE), so its hooks, its flow-check
+# pointer (log/flow-active) and its edits belong to that worktree, not to a neighbour task's.
+dir=${QUEUE_WORKTREE:-$root}
+printf '%s' "$brief" | agent-deck launch "$dir" -t "$name" -c claude --trust-folder --message-file - >/dev/null
 "${MOSHI:-moshi-hook}" notify --source delegate --title "Delegated: $name" "Running on an always-on box in session $name. Moshi → Workspaces → $name to watch or jump in." >/dev/null 2>&1 || true
 echo "delegated '$name' (agent-deck session on an always-on box; Moshi shows it under Workspaces)"

@@ -11,7 +11,8 @@
 //   node tools/queue.mjs accept <KEY> [--by <name>]       a person only; never merges or pushes, prints the commands
 //   node tools/queue.mjs rework <KEY> "<note>" [--by <name>]   note to REVIEW.md, back to ready on the same branch
 //   node tools/queue.mjs block <KEY> "<reason>"   |   status [<KEY>]
-// Layout: <root>/tasks/<KEY>/{TASK.md,STATUS,REVIEW.md,REVIEW-CARD.md}; root is QUEUE_ROOT or the cwd (a git repo).
+// Layout: <root>/tasks/<KEY>/{TASK.md,STATUS,REVIEW.md,REVIEW-CARD.md}; root is QUEUE_ROOT, else the main checkout of
+// the cwd's git repo (also from inside a linked worktree such as .worktrees/<KEY>), else the cwd.
 // Every transition appends {"at","key","from","to","by","reason"} to log/queue.jsonl.
 // pick: priority high > normal > low, then the oldest (first queue log line, else TASK.md mtime). A task whose Edits may
 // overlap a started task's Edits waits. Overlap is conservative (flow-check's mayOverlap, the rule the plan gate uses
@@ -21,16 +22,23 @@
 // log/queue/claim-<KEY> until it leaves started, so concurrent picks never start one task twice or run more than N.
 // A started task gets the worktree .worktrees/<KEY> on branch task/<KEY> (reused after rework, so the agent sees its
 // earlier work and the note), then its runner: QUEUE_RUNNER, a /bin/sh template with {key} {worktree} {task} (quoted
-// for the shell), else workers/phone/delegate.sh --no-gather task-<key>. pick waits for the runner; a runner that
+// for the shell; {taskdir} is the task folder), else workers/phone/delegate.sh --no-gather task-<key>. The runner's
+// environment has QUEUE_KEY, QUEUE_WORKTREE and QUEUE_TASK_DIR. pick waits for the runner; a runner that
 // does the whole job should put itself in the background. A runner that fails blocks its task.
 // accept, threat model: a person must type the KEY at a terminal (stdin is a TTY), and the task branch must still be
 // at the commit the card was written for. This stops an agent or script that calls accept on its own (no TTY in a
 // tool call) and an agent that commits after its card; a process of the same user determined to forge can drive a
 // pseudo-terminal, and only another user account holding tasks/ and log/ stops that (as with tools/approve.mjs).
+// One task folder: <root>/tasks/<KEY> in the main checkout, never a copy in the worktree. The agent writes its task-flow
+// files there (STORY, SPEC, PLAN, EVIDENCE, VERIFY), verify-run writes the receipt there (log/), review-card writes the
+// card there, and flow-check, verify-run and review-card are pointed at that folder; the worktree holds only the change.
+// So the queue's own files never enter the worktree's tree hash, the card reads the same receipt the agent wrote, and
+// the branch diff is only code. done refuses (rework) when the worktree has its own tasks/<KEY> with task-flow files,
+// because then the agent wrote them where no gate reads them.
 // Exit: 0 ok, 1 refused or a gate failed, 2 bad input.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mayOverlap } from './flow-check.mjs';
 
@@ -40,7 +48,13 @@ const STATES = ['draft', 'ready', 'started', 'review', 'accepted', 'rework', 'bl
 const PRIORITY = { high: 0, normal: 1, low: 2 };
 const LOCK_STALE_MS = 60_000;
 
-const root = resolve(process.env.QUEUE_ROOT || process.cwd());
+/** The main checkout of the cwd's repo, so a call from inside .worktrees/<KEY> still finds tasks/ and log/. */
+function mainRoot(dir) {
+  const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8' });
+  const common = r.status === 0 ? r.stdout.trim() : '';
+  return common && basename(common) === '.git' ? dirname(common) : dir;
+}
+const root = resolve(process.env.QUEUE_ROOT || mainRoot(process.cwd()));
 const tasksDir = join(root, 'tasks');
 const logFile = join(root, 'log', 'queue.jsonl');
 const queueDir = join(root, 'log', 'queue');
@@ -152,10 +166,13 @@ function order(list) {
 
 function brief(k, wt) {
   const t = taskOf(k);
-  return `Task ${k}: ${t.title}. Read ${join(taskDir(k), 'TASK.md')} and, if it exists, ${join(taskDir(k), 'REVIEW.md')} (notes from an earlier review: address each). `
+  const T = taskDir(k);
+  return `Task ${k}: ${t.title}. Read ${join(T, 'TASK.md')} and, if it exists, ${join(T, 'REVIEW.md')} (notes from an earlier review: address each). `
     + `Work only in the git worktree ${wt} (branch task/${k}) and change only files matching its Edits: ${t.edits.join(', ')}. `
-    + 'Follow the task-flow skill (story, spec, plan, implement, verify; each stage passes tools/flow-check.mjs before the next). '
-    + `Commit your work on the branch, then finish with: cd ${root} && node tools/queue.mjs done ${k}. It writes the review card; if it sends the task back, fix what it names and run it again.`;
+    + `The task folder is ${T} (not a copy in the worktree): write STORY.md, SPEC.md, PLAN.md and EVIDENCE.md there. `
+    + `Follow the task-flow skill (story, spec, plan, implement, verify; each stage passes node tools/flow-check.mjs ${T} <stage>, run from the worktree, before the next). `
+    + `Commit your work on the branch, then run node tools/verify-run.mjs ${T} --repo ${wt} -- <your test command> and change nothing after it, `
+    + `then finish with: node tools/queue.mjs done ${k}. It writes the review card; if it sends the task back, fix what it names and run it again.`;
 }
 
 function startWorktree(k) {
@@ -202,9 +219,9 @@ function pick(_, flags) {
   for (const { k, wt } of flags.dry ? [] : startedNow) {
     const tpl = process.env.QUEUE_RUNNER;
     const cmd = tpl
-      ? tpl.replace(/\{(key|worktree|task)\}/g, (_, n) => q({ key: k, worktree: wt, task: join(taskDir(k), 'TASK.md') }[n]))
+      ? tpl.replace(/\{(key|worktree|taskdir|task)\}/g, (_, n) => q({ key: k, worktree: wt, taskdir: taskDir(k), task: join(taskDir(k), 'TASK.md') }[n]))
       : `${q(join(HERE, '..', 'workers', 'phone', 'delegate.sh'))} --no-gather ${q(`task-${k.toLowerCase()}`)} ${q(brief(k, wt))}`;
-    const r = spawnSync('/bin/sh', ['-c', cmd], { cwd: root, stdio: 'inherit', env: { ...process.env, QUEUE_KEY: k, QUEUE_WORKTREE: wt } });
+    const r = spawnSync('/bin/sh', ['-c', cmd], { cwd: root, stdio: 'inherit', env: { ...process.env, QUEUE_KEY: k, QUEUE_WORKTREE: wt, QUEUE_TASK_DIR: taskDir(k) } });
     if (r.status !== 0 && statusOf(k) === 'started') move(k, 'blocked', 'queue', `runner exited ${r.status ?? r.signal}`);
   }
 }
@@ -223,7 +240,11 @@ function done([k], flags) {
   const wt = resolve(root, flags.repo ?? join('.worktrees', k));
   const card = join(HERE, 'review-card.mjs');
   let ok = false, reason;
-  if (!existsSync(card)) reason = 'review-card missing';
+  const copy = join(wt, 'tasks', k);
+  const stray = existsSync(copy) && realpathSync(copy) !== realpathSync(taskDir(k))
+    ? ['STORY.md', 'SPEC.md', 'PLAN.md', 'EVIDENCE.md', 'VERIFY', join('log', 'verify-receipt.json')].filter((f) => existsSync(join(copy, f))) : [];
+  if (stray.length) reason = `task-flow files in the worktree's tasks/${k} (${stray.join(', ')}): the task folder is ${rel(k, '')} in the main checkout; move them there and run done again`;
+  else if (!existsSync(card)) reason = 'review-card missing';
   else {
     const r = spawnSync(process.execPath, [card, rel(k, ''), '--repo', wt, '--base', baseBranch()], { cwd: root, encoding: 'utf8' });
     ok = r.status === 0;
@@ -249,7 +270,7 @@ function review() {
   if (inReview.length) {
     const rows = inReview.map((k) => {
       const card = read(join(taskDir(k), 'REVIEW-CARD.md')) ?? '';
-      const stat = card.split('\n').find((l) => /\d+ files? changed/.test(l))?.trim() ?? '(no diff stat in card)';
+      const stat = card.split('\n').find((l) => /\d+ files? changed/.test(l))?.replace(/\*\*/g, '').trim() ?? '(no diff stat in card)';
       return [k, taskOf(k).title, rel(k, 'REVIEW-CARD.md'), stat];
     });
     const w = [0, 1, 2].map((i) => Math.max(...rows.map((r) => r[i].length), ['KEY', 'TITLE', 'CARD'][i].length));

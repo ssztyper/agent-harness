@@ -5,9 +5,15 @@
 // Commands: the one after `--`; else each non-empty, non-# line of <task-dir>/VERIFY (one shell command per line);
 // else `./verify` in the repo when it is executable. Each runs in --repo (default: the cwd) with a timeout (default
 // 900 s); stdout and stderr go only to <task-dir>/log/verify-<n>.log, never to the terminal, so a secret a test
-// prints stays out of chat. One summary line per command is printed.
-// The tree hash covers the working tree as it is (untracked files in, gitignored files out), without the task's own
-// log/, REVIEW-CARD.md, STATUS and REVIEW.md (written after the receipt). It is built in a temporary index
+// prints stays out of chat. Each log ends with "verify-run: exit <n> after <ms> ms", so a silent passing command still
+// leaves a non-empty log that EVIDENCE.md can cite (flow-check verify refuses an empty cited file). One summary line
+// per command is printed.
+// The tree hash covers the working tree as it is (untracked files in, gitignored files out), without the task folder
+// (its notes, EVIDENCE.md, log/ and card are written after the receipt; the receipt covers the change, not the notes;
+// a task folder that is the repo itself leaves out only log/, REVIEW-CARD.md, STATUS and REVIEW.md) and without the
+// queue's files for any task (tasks/*/STATUS, REVIEW.md, REVIEW-CARD.md, log/queue.jsonl, log/queue/**), which
+// tools/queue.mjs writes while the task waits. The queue keeps the task folder in the main checkout, outside the
+// worktree, so there it is outside the hash anyway. It is built in a temporary index
 // (GIT_INDEX_FILE), never the real one, before the commands and again after; a command that changed the tree makes
 // the receipt not valid ("verify changed the tree").
 // Writes <task-dir>/log/verify-receipt.json: {version, tree, head, at, repo (relative to the task dir), commands:
@@ -23,6 +29,8 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const AFTER_RECEIPT = ['log', 'REVIEW-CARD.md', 'STATUS', 'REVIEW.md'];
+// Written by tools/queue.mjs and review-card.mjs for any task while this one waits; never part of a change.
+const QUEUE_FILES = ['tasks/*/STATUS', 'tasks/*/REVIEW.md', 'tasks/*/REVIEW-CARD.md', 'log/queue.jsonl', 'log/queue/**'];
 const RECEIPT = join('log', 'verify-receipt.json');
 
 // Git with the caller's GIT_* pointers removed, so a hook environment cannot aim us at another repo or index.
@@ -45,7 +53,10 @@ export function treeHash(taskDir, repoDir) {
   const rel = existsSync(taskDir) ? relative(top, realpathSync(taskDir)) : relative(top, resolve(taskDir));
   const inside = rel === '' || !(rel === '..' || rel.startsWith('..' + sep) || rel.startsWith(sep));
   const prefix = rel === '' ? '' : rel.split(sep).join('/') + '/';
-  const excludes = inside ? AFTER_RECEIPT.map((f) => `:(top,exclude,literal)${prefix}${f}`) : [];
+  const excludes = [
+    ...(inside ? (rel === '' ? AFTER_RECEIPT.map((f) => `:(top,exclude,literal)${f}`) : [`:(top,exclude,literal)${prefix.slice(0, -1)}`]) : []),
+    ...QUEUE_FILES.map((g) => `:(top,exclude,glob)${g}`),
+  ];
   const tmp = mkdtempSync(join(tmpdir(), 'verify-index-'));
   try {
     const env = { GIT_INDEX_FILE: join(tmp, 'index') };
@@ -94,8 +105,9 @@ function runOne({ argv }, repo, log, timeoutMs) {
     child.on('close', (code, signal) => {
       clearTimeout(timer);
       if (timedOut) writeFileSync(fd, `\nverify-run: killed after ${timeoutMs / 1000} s\n`);
-      try { closeSync(fd); } catch { /* closed */ }
-      done({ exit: timedOut ? 124 : code ?? (signal ? 128 : 1), ms: Date.now() - t0, ...(timedOut && { timedOut: true }) });
+      const exit = timedOut ? 124 : code ?? (signal ? 128 : 1), ms = Date.now() - t0;
+      try { writeFileSync(fd, `verify-run: exit ${exit} after ${ms} ms\n`); closeSync(fd); } catch { /* closed */ }
+      done({ exit, ms, ...(timedOut && { timedOut: true }) });
     });
   });
 }

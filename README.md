@@ -68,7 +68,9 @@ node tools/queue.mjs accept T-1       # you, at a terminal, type the KEY; prints
 node tools/queue.mjs rework T-1 "note"   # back to ready on the same branch, note in REVIEW.md
 ```
 Every transition is a line in `log/queue.jsonl`; `hooks/protect-guard.mjs` keeps agents off `STATUS`, `REVIEW.md` and
-the queue log, so a task's state is what the queue decided. Add `.worktrees/` to your `.gitignore`.
+the queue log, so a task's state is what the queue decided. `install.sh` adds `.worktrees/` to your `.gitignore`.
+One task folder: `tasks/<KEY>/` in the main checkout holds the queue state, the agent's task-flow files, the verify
+receipt and the card; the worktree holds only the change (see the header of `tools/queue.mjs`).
 
 ### See it work in 30 seconds
 
