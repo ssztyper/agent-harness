@@ -53,6 +53,23 @@ PASS, FAIL, or INCOMPLETE when evidence is missing, which is never read as a pas
 are read, so the skill costs one short description at start. `gated-contract` guards what leaves the machine;
 `task-flow` guards building.
 
+### Queue and review: many short tasks in the morning, one card each in the evening
+
+`tools/queue.mjs` runs the loop around task-flow. You write short tasks (`tasks/<KEY>/TASK.md`: title, Goal, Edits
+globs, Priority); agents take them as slots free up; each finished task waits as one review card; only you accept.
+```sh
+node tools/queue.mjs add T-1 "Empty password message" --goal "..." --edits "src/login/**"   # draft
+node tools/queue.mjs ready T-1        # the ready gate (flow-check) passes → ready
+node tools/queue.mjs pick --slots 2   # starts ready tasks whose Edits do not overlap a running one, each in
+                                      # .worktrees/<KEY> on branch task/<KEY>, with QUEUE_RUNNER or delegate.sh
+node tools/queue.mjs done T-1         # (the agent) review card passes → review, else rework with the reason
+node tools/queue.mjs review           # your evening table: cards, diff stats, tasks sent back or blocked
+node tools/queue.mjs accept T-1       # you, at a terminal, type the KEY; prints the merge commands, merges nothing
+node tools/queue.mjs rework T-1 "note"   # back to ready on the same branch, note in REVIEW.md
+```
+Every transition is a line in `log/queue.jsonl`; `hooks/protect-guard.mjs` keeps agents off `STATUS`, `REVIEW.md` and
+the queue log, so a task's state is what the queue decided. Add `.worktrees/` to your `.gitignore`.
+
 ### See it work in 30 seconds
 
 ```bash
@@ -173,7 +190,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `skills/decision-record/` | Writes a decision record when a human makes a binding choice; the agent proposes, only the human accepts |
 | `hooks/outward-guard.mjs` | Autonomy in code. Reads and local edits run alone; push, repo, secret, issue, deploy and HTTP writes ask; irreversible commands are refused. Lexes the command in one pass and sees through wrappers (`sh -c`, `eval`, `$(…)`, `| sh`, quoted or aliased programs, git global options), so it judges what the shell runs, not what a file mentions; an unrecognised wrapper or a command over 20 000 characters asks. MCP tools ask unless their name is read-only; WebFetch asks on data-shaped URLs. The log keeps the decision, a hash and program names, never the command |
 | `hooks/outward-tools.json` | What the guard reads besides its built-in rules: MCP tool-name patterns that ask (send, post, create, delete…) and the hosts a shell or inline-script HTTP write may reach without asking |
-| `hooks/protect-guard.mjs` | The guards protect themselves: file tools and recognised shell writes may not change the hooks, settings, evals, checker scripts, policy tables, approvals, boundary files or `~/.sealed`. A maintainer sets `HARNESS_MAINTAINER=1` before starting Claude Code; settings also ask for these paths as a second layer. Every guard hook fails closed (a missing or crashing script blocks) |
+| `hooks/protect-guard.mjs` | The guards protect themselves: file tools and recognised shell writes may not change the hooks, settings, evals, checker scripts, policy tables, approvals, boundary files, the task queue's state or `~/.sealed`. A maintainer sets `HARNESS_MAINTAINER=1` before starting Claude Code; settings also ask for these paths as a second layer. Every guard hook fails closed (a missing or crashing script blocks) |
 | `hooks/boundary-guard.mjs` | While a task-flow step is active (or a worker has `WORKER_BOUNDARY`), an edit outside the step's `Edits:` globs is refused, by file tools and by recognised shell writes; symlinks are refused; the flow's own state files are never writable; no active step, no effect |
 | `hooks/recheck-stop.mjs` | Before the agent stops, re-fetches the `recheck:` sources of open tasks whose host is listed in `hooks/recheck-hosts.json` (empty by default); blocks (max 3 rounds) when something changed |
 | `hooks/runs-stop.mjs` | When this session's file tools changed files and no run record changed with them, asks once per session for one; off without a `runs/` folder |
@@ -188,6 +205,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
 | `tools/flow-check.mjs` | The task-flow gates: ready checks a short TASK.md (title, Goal, Edits inside the repo, every Open answered, no vague words, a `Fix:` per problem); story has who/what/why/out of scope; AC ids unique, a failure-path AC for a used interface, decisions with reason and alternative, risks covered; every AC has a plan step, each step has Edits and its own Test, one wave never shares a file, dependencies in earlier waves; `implement --step N` waits for dependencies and sets the edit boundary; verify needs every step finished, a result and a cited file per AC, a red/green log that says so, and a review not by the builder. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
 | `tools/review-card.mjs` | One review page per task (`REVIEW-CARD.md`): title, Goal, each AC with its result and cited file, `git diff --stat`, commits and risk flags (lockfile, new dependency or `^`/`~` range, workflow, migration, outside Edits; a guard, tool or eval change outside Edits, a deleted test or an added `.only(`/`.skip(` blocks). Exit 0 only when flow-check verify passes, the verify receipt matches the tree, the branch has a commit and nothing blocks; else 1 and the card starts `NOT FOR REVIEW` with every reason |
+| `tools/queue.mjs` | The queue-and-review loop: tasks go draft → ready (flow-check gate) → started (a free slot, no overlapping Edits, its own worktree and branch) → review (review-card gate) or rework → accepted only by a person at a terminal; every transition logged |
 | `tools/evidence-check.mjs` | Fails a task note or report whose `Shown by:` / `Seen:` cites a file that is missing or empty, or cites none |
 | `tools/verify-run.mjs` | Verify receipt bound to the exact tree: runs a task's verify commands (`--`, `<task-dir>/VERIFY` lines, or `./verify`) with output only in log files, hashes the working tree (untracked in, ignored out) in a temporary index before and after, writes `log/verify-receipt.json`; `check` (or `receiptProblem()`) refuses a failed command, a changed log, a command that edited the tree, or a tree that moved since |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |

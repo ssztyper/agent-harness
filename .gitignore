@@ -15,3 +15,5 @@ node_modules/
 evals/*.report.json
 evals/parts/*.report.json
 jobs/*/history.jsonl
+.worktrees/
+evals/parts/*.report.json
