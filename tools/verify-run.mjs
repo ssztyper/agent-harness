@@ -33,7 +33,8 @@
 // sourceFile and sourceSha256 (VERIFY or ./verify only), commands: [{cmd, exit, ms, log, sha256}], passed}.
 // Exit 0 when every command exits 0 and the tree held; 1 otherwise; 2 bad input.
 // `check` prints the reason the receipt does not hold (or "receipt ok") and exits 0 / 1; 2 bad input.
-// Module: receiptProblem(taskDir, repoDir, { args }) → null, or "no receipt", "receipt unreadable", "a verify command
+// Module: leftOut(taskDir, top) → the left-out pathspecs (review-card's clean-tree check uses the same list);
+// receiptProblem(taskDir, repoDir, { args }) → null, or "no receipt", "receipt unreadable", "a verify command
 // failed: <cmd>", "verify changed the tree", "a process left running", "log changed after verify: <file>",
 // "verify source changed: <VERIFY|verify>", "receipt is not from the task's verify commands", "a submodule has
 // uncommitted changes", "receipt is for another tree".
@@ -62,17 +63,22 @@ export function repoTop(dir) {
   try { return realpathSync(git(dir, ['rev-parse', '--show-toplevel'])); } catch { return null; }
 }
 
+/** Pathspecs (from the repo top) of what the tree hash leaves out: the task folder and the queue's files. */
+export function leftOut(taskDir, top) {
+  const rel = existsSync(taskDir) ? relative(top, realpathSync(taskDir)) : relative(top, resolve(taskDir));
+  const inside = rel === '' || !(rel === '..' || rel.startsWith('..' + sep) || rel.startsWith(sep));
+  const prefix = rel === '' ? '' : rel.split(sep).join('/') + '/';
+  return [
+    ...(inside ? (rel === '' ? AFTER_RECEIPT.map((f) => `:(top,literal)${f}`) : [`:(top,literal)${prefix.slice(0, -1)}`]) : []),
+    ...QUEUE_FILES.map((g) => `:(top,glob)${g}`),
+  ];
+}
+
 /** Hash of the working tree as it is, built in a throwaway index; the task's after-receipt files are left out. */
 export function treeHash(taskDir, repoDir) {
   const top = repoTop(repoDir);
   if (!top) throw new Error(`not a git repo: ${repoDir}`);
-  const rel = existsSync(taskDir) ? relative(top, realpathSync(taskDir)) : relative(top, resolve(taskDir));
-  const inside = rel === '' || !(rel === '..' || rel.startsWith('..' + sep) || rel.startsWith(sep));
-  const prefix = rel === '' ? '' : rel.split(sep).join('/') + '/';
-  const left = [
-    ...(inside ? (rel === '' ? AFTER_RECEIPT.map((f) => `:(top,literal)${f}`) : [`:(top,literal)${prefix.slice(0, -1)}`]) : []),
-    ...QUEUE_FILES.map((g) => `:(top,glob)${g}`),
-  ];
+  const left = leftOut(taskDir, top);
   const excludes = left.map((p) => p.replace(':(top,', ':(top,exclude,'));
   const tmp = mkdtempSync(join(tmpdir(), 'verify-index-'));
   try {

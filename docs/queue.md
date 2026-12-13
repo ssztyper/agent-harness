@@ -134,13 +134,20 @@ rework when the worktree has its own `tasks/<KEY>` with task-flow files in it, b
   the command itself adds `--expect-args -- <command>`. Not seen: a command that edits and reverts within the run,
   and files outside the repo (symlink targets included).
 - **review card** (`tools/review-card.mjs`, run by `done`): writes `REVIEW-CARD.md` from files and git, never from
-  what the agent says. It passes only when flow-check verify is PASS, the receipt holds for the current tree, the
-  branch has at least one commit over the base, and no risk flag blocks. Otherwise the card starts `NOT FOR REVIEW`
-  with every reason. Risk flags:
-  - warn (shown, does not stop): `lockfile`, `manifest`, `new-dep`, `dep-range` (`^` or `~`), `workflow`,
-    `migration`, `outside-edits` (a file outside the task's Edits);
-  - block: `guard-change` (`hooks/**`, `tools/**` or `evals/**` not in Edits), `test-deleted`, `focus-skip`
-    (`.only(` or `.skip(` added in a test file).
+  what the agent says. `node tools/review-card.mjs <task-dir> --repo <worktree> --base <sha> --task <snapshot>
+  [--verify-args -- <cmd...>]`: title, Goal and Edits come from the `--task` file (default `<task-dir>/TASK.md`), so
+  an agent that edits its live TASK.md cannot widen its Edits; with `--verify-args` the receipt must be of exactly
+  that command. It passes only when flow-check verify is PASS, the receipt holds for the current tree, `git status`
+  shows nothing uncommitted apart from the task folder and the queue's files (so the receipt's tree is the commits'
+  tree), the branch has at least one commit over the base, and no risk flag blocks. Otherwise the card starts
+  `NOT FOR REVIEW` with every reason. Paths are read with `-z`, so unicode and tabs in a name are judged as written.
+  Risk flags:
+  - warn (shown, does not stop): `lockfile`, `manifest`, `new-dep`, `dep-range` (`^ ~ * x latest >= ||`; both sides
+    of package.json parsed), `workflow`, `migration`, `outside-edits` (a file outside the task's Edits);
+  - block: `guard-change` (`hooks/**`, `tools/**` or `evals/**` not in Edits), `verify-changed` (the repo's
+    `./verify` or `VERIFY`, even when in Edits), `test-deleted` (also a test renamed or copied to a non-test path),
+    `focus-skip` (`.only(`, `.skip(`, `only: true`, `fit(`, `xit(`, `fdescribe(`, `xdescribe(` added in any source
+    file).
 - **accept**: stdin must be a terminal and you must type the KEY; the branch must still be at the commit the card
   was written for.
 
