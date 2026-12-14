@@ -1,10 +1,14 @@
 // Checks of factory/sealed.mjs and factory/two-keys.mjs in throwaway folders, no model calls:
-// both keys or nothing, an edit after the checks breaks both keys, restore, count-only output, a loud "did NOT run",
-// the commit hook, and the OS wall (macOS sandbox-exec or bwrap; skipped where neither exists).
-//   node scripts/sealed.test.mjs
+// both keys or nothing, an edit after the checks breaks both keys, an unwalled run is not key 1, restore, count-only
+// output, a loud "did NOT run", the commit hook, and the OS wall (macOS sandbox-exec or bwrap). A check that needs
+// the wall proves the wall where one
+// works, and the refusal path (exit 3, nothing run, nothing sealed printed) where none does, saying so out loud;
+// SEALED_REQUIRE_WALL=1 (CI) makes a missing wall a failure. A failed check does not stop the others: the summary
+// counts them and the exit is 1.
+//   node factory/sealed.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,16 +18,31 @@ const SEALED = join(here, 'sealed.mjs'), KEYS = join(here, 'two-keys.mjs');
 const tmp = mkdtempSync(join(tmpdir(), 'sealed-test-'));
 const sealed = join(tmp, 'sealed');
 const fakeDecide = join(tmp, 'decide'); writeFileSync(fakeDecide, '#!/bin/sh\necho Approve\n'); chmodSync(fakeDecide, 0o755);
-const env = { ...process.env, SEALED_DIR: sealed, DECIDE: fakeDecide };
+// Children pretend a wall-less box (SEALED_NO_WALL) on purpose; CI's SEALED_REQUIRE_WALL is for the wall checks above,
+// so a child gets it only when a test passes it itself.
+const { SEALED_REQUIRE_WALL: _required, ...parentEnv } = process.env;
+const env = { ...parentEnv, SEALED_DIR: sealed, DECIDE: fakeDecide };
 const node = (script, args, extra = {}) => { const r = spawnSync('node', [script, ...args], { encoding: 'utf8', env: { ...env, ...extra }, stdio: ['pipe', 'pipe', 'pipe'] }); return { code: r.status, out: r.stdout + r.stderr }; };
 const write = (f, s) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, s); };
 let n = 0;
-const t = async (name, f) => { await f(); n++; console.log(`ok ${n} ${name}`); };
+const failed = [];
+const t = async (name, f) => {
+  n++;
+  try { await f(); console.log(`ok ${n} ${name}`); } catch (e) { failed.push(n); console.log(`not ok ${n} ${name}\n   ${String(e.message).split('\n').join('\n   ')}`); }
+};
 
 try {
   process.env.SEALED_DIR = sealed;
   const keys = await import('./two-keys.mjs');
-  const { shq } = await import('./sealed.mjs');
+  const { shq, wallWorks } = await import('./sealed.mjs');
+  const { LOUD, REQUIRED_MSG, refusalProblem, required } = await import('./wall-case.mjs');
+  const WALL = wallWorks(keys.wallDirs());
+  /** On a machine with no wall: the run must be the refusal (or fail under SEALED_REQUIRE_WALL=1), said out loud. */
+  const refused = (r, absent = []) => { const why = refusalProblem(r.code, r.out, absent); if (why) assert.fail(`${why}\n${r.out.trim()}`); console.log(`   ${LOUD}`); };
+  await t('the OS wall works here, or this machine is allowed to lack one (SEALED_REQUIRE_WALL is not set)', () => {
+    if (!WALL) assert.ok(!required(), REQUIRED_MSG);
+    console.log(`   ${WALL ? 'OS wall works here' : 'no OS wall here: wall checks prove the refusal path'}`);
+  });
   await t('pin copies the checker into the sealed folder with its hashes; run and eval refuse without a pin or with a changed copy', () => {
     const none = node(SEALED, ['eval', 'demo'], { SEALED_DIR: join(tmp, 'unpinned') });
     assert.equal(none.code, 3); assert.match(none.out, /did NOT run \(no pinned checker/);
@@ -106,12 +125,27 @@ try {
     write(join(sealed, 'harness', 'demo.jsonl'), [
       JSON.stringify({ id: 'QUESTION-ONE-TEXT', cmd: 'echo ok', expect: { contains: ['ok'] } }),
       JSON.stringify({ id: 'QUESTION-TWO-TEXT', cmd: 'echo SECRET-ANSWER', expect: { contains: ['nope'] } })].join('\n') + '\n');
+    const counted = (r) => {
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /✓ demo · sealed case 1 · 2 of 2 passed/);
+      assert.match(r.out, /✗ demo · sealed case 2 · 0 of 2 passed/);
+      assert.doesNotMatch(r.out, /QUESTION|SECRET|echo/);
+      assert.match(readFileSync(join(sealed, 'keys', 'results.jsonl'), 'utf8'), new RegExp(`"fp":"${keys.fingerprint(live)}".*"kind":"eval"`));
+    };
+    const reports = () => (existsSync(join(sealed, 'results')) ? readdirSync(join(sealed, 'results')).filter((f) => f.includes('-demo-')) : []);
     const r = node(SEALED, ['eval', 'demo', '--runs', '2', '--subject', live]);
-    assert.equal(r.code, 1);
-    assert.match(r.out, /✓ demo · sealed case 1 · 2 of 2 passed/);
-    assert.match(r.out, /✗ demo · sealed case 2 · 0 of 2 passed/);
-    assert.doesNotMatch(r.out, /QUESTION|SECRET|echo/);
-    assert.match(readFileSync(join(sealed, 'keys', 'results.jsonl'), 'utf8'), new RegExp(`"fp":"${keys.fingerprint(live)}".*"kind":"eval"`));
+    if (WALL) counted(r);
+    else { refused(r, ['QUESTION', 'SECRET', 'sealed case 1']); assert.equal(reports().length, 0, 'refused, yet the cases ran'); }
+    // The same count-only output without the wall, on every machine: only --unwalled runs case commands there.
+    counted(node(SEALED, ['eval', 'demo', '--runs', '2', '--subject', live, '--unwalled'], { SEALED_NO_WALL: '1' }));
+  });
+  await t('an unwalled sealed run is recorded as walled:false and is not key 1; SEALED_REQUIRE_WALL=1 refuses --unwalled', () => {
+    const last = readFileSync(join(sealed, 'keys', 'results.jsonl'), 'utf8').trim().split('\n').at(-1);
+    assert.match(last, /"walled":false/);
+    const st = node(KEYS, ['status', live]);
+    assert.match(st.out, /key 1, checks: no.*key 1 needs a walled sealed run/);
+    const req = node(SEALED, ['eval', 'demo', '--runs', '1', '--subject', live, '--unwalled'], { SEALED_NO_WALL: '1', SEALED_REQUIRE_WALL: '1' });
+    assert.equal(req.code, 3, req.out); assert.match(req.out, /SEALED_REQUIRE_WALL=1 refuses --unwalled/); assert.doesNotMatch(req.out, /sealed case 1/);
   });
   await t('a missing sealed folder says out loud that nothing ran (exit 3), never a pass', () => {
     const r = node(SEALED, ['eval', 'demo'], { SEALED_DIR: join(tmp, 'gone') });
@@ -124,7 +158,7 @@ try {
     const loud = node(SEALED, ['eval', 'peek', '--runs', '1', '--unwalled'], { SEALED_NO_WALL: '1' });
     assert.match(loud.out, /WITHOUT it \(--unwalled\)/); assert.match(loud.out, /✗ peek · sealed case 1 · 0 of 1/);
     const r = node(SEALED, ['eval', 'peek', '--runs', '1']);
-    if (/need the wall/.test(r.out)) { console.log('   (walled part skipped: this machine cannot enforce the wall)'); return; }
+    if (!WALL) { refused(r, ['peek · sealed case 1']); return; }
     assert.equal(r.code, 0, r.out); assert.match(r.out, /✓ peek · sealed case 1 · 1 of 1 passed/);
   });
   await t('a checker changed in the project after the pin cannot leak the sealed cases', () => {
@@ -154,8 +188,9 @@ try {
   await t('the wall covers all of ~/.sealed, not only this project\'s folder', () => {
     const home = join(tmp, 'home'); write(join(home, '.sealed', 'other-project', 'cases.md'), 'NEIGHBOUR-SECRET\n');
     const r = node(SEALED, ['off', '--', 'cat', join(home, '.sealed', 'other-project', 'cases.md')], { HOME: home });
-    if (/cannot enforce the wall/.test(r.out)) { console.log('   (skipped: this machine cannot enforce the wall)'); return; }
-    assert.doesNotMatch(r.out, /NEIGHBOUR-SECRET/); assert.notEqual(r.code, 0);
+    assert.doesNotMatch(r.out, /NEIGHBOUR-SECRET/);
+    if (!WALL) { refused(r, ['NEIGHBOUR-SECRET']); return; }
+    assert.notEqual(r.code, 0);
   });
   await t('the commit hook: nothing to run for other files; a touched agent with no sealed cases is reported as not run', () => {
     const repo = join(tmp, 'repo');
@@ -189,10 +224,11 @@ try {
   });
   await t('the OS wall: read, list, copy and write refused inside, the read works outside', () => {
     const r = node(SEALED, ['off', '--check']);
-    if (r.code === 3) { console.log('   (skipped: this machine cannot enforce the wall)'); return; }
+    if (!WALL) { refused(r, ['inside:']); return; }
     assert.equal(r.code, 0, r.out); assert.match(r.out, /the wall holds/);
   });
-  console.log(`sealed test: ${n}/${n} pass`);
+  console.log(`sealed test: ${n - failed.length}/${n} pass${failed.length ? ` · failed: ${failed.join(', ')}` : ''}`);
+  if (failed.length) process.exitCode = 1;
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 // Gates of the task-flow skill, in code: the next stage starts only when this passes for the one before it.
 // A model can skip a stage written in prose; it cannot skip a check that a script runs on the files.
+//   node tools/flow-check.mjs <task-dir> ready      TASK.md is safe to hand to an unattended agent (parsed by
+//                                                   tools/task-file.mjs): a "# title", one "Goal:", "Edits:" globs inside
+//                                                   the repo (no placeholder, not the whole repo), at most one Priority
+//                                                   high|normal|low and one "Verify: <command>", every "Open...:" followed
+//                                                   by an "Answer:"; no vague words in the Goal or the SPEC.md ACs (whole
+//                                                   words: etc, various, some, properly, fast with no number and unit ...
+//                                                   see VAGUE in task-file.mjs); each problem line ends in "Fix: ..."
 //   node tools/flow-check.mjs <task-dir> story      STORY.md says who, what, why and what is out of scope
 //   node tools/flow-check.mjs <task-dir> spec       SPEC.md: acceptance criteria AC-01.. (unique, one sentence each); an
 //                                                   Interface kind, and a failure-path AC when people or programs use it;
@@ -20,6 +27,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTask, vagueHits, VAGUE, visibleLines } from './task-file.mjs';
 
 const AC_ID = /\bAC-\d{2,}\b/g;
 const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null);
@@ -83,6 +91,62 @@ const literal = (g) => g.split(/[*?[{]/)[0];
 export const mayOverlap = (a, b) => { const x = literal(a), y = literal(b); return x.startsWith(y) || y.startsWith(x); };
 
 const verdict = (lines) => (lines.some((l) => l.v === 'FAIL') ? 'FAIL' : lines.some((l) => l.v === 'INCOMPLETE') ? 'INCOMPLETE' : 'PASS');
+
+// Ready: a short human task (TASK.md) an unattended agent can start without asking anything. The fields come from
+// tools/task-file.mjs, the parser queue and review-card use too, so the gate checks what they act on.
+export { VAGUE, vagueHits };
+
+/** Acceptance criteria of a SPEC.md for the vague-word scan: "- AC-01:", "- **AC-01**:", "| AC-01 |", "### AC-01:",
+ * each with its wrapped continuation lines. [{id, lines: [{n, text}]}]. The spec stage keeps its own criteria(). */
+export function specCriteria(specMd) {
+  const START = /^\s*(?:[-*+]\s+|#{1,6}\s+|\|\s*)?(?:\*\*|__)?(AC-\d{2,})(?:\*\*|__)?\s*[:.)|-]?\s*(?:\*\*|__)?\s*(.*)$/;
+  const out = [];
+  let cur = null;
+  for (const l of visibleLines(specMd)) {
+    const m = l.text.match(START);
+    if (m) {
+      const table = /^\s*\|/.test(l.text);
+      cur = { id: m[1], lines: [{ n: l.n, text: table ? m[2].replace(/\|/g, ' ') : m[2] }], heading: /^\s*#/.test(l.text) };
+      out.push(cur);
+      if (table) cur = null;
+    } else if (!cur || l.hidden) continue;
+    else if (/^\s{0,3}#/.test(l.text) || /^\s*\|/.test(l.text)) cur = null;
+    else if (!l.text.trim()) { if (!cur.heading) cur = null; }
+    else if (!cur.heading && /^[-*+]\s/.test(l.text)) cur = null;
+    else cur.lines.push({ n: l.n, text: l.text });
+  }
+  return out;
+}
+
+/**
+ * Problems of a TASK.md (and the SPEC.md acceptance criteria, when given) as verdict lines {v, msg}, on top of
+ * parseTask(). INCOMPLETE: something is missing; FAIL: something is there but vague or malformed. Every non-PASS line
+ * ends in "Fix:".
+ */
+export function readyProblems(taskMd, specMd = null) {
+  if (taskMd == null) return [{ v: 'INCOMPLETE', msg: 'TASK.md is missing. Fix: copy templates/task-flow/TASK.md into the task folder and fill it in' }];
+  const t = parseTask(taskMd);
+  const out = [];
+  const about = (f) => t.problems.filter((p) => p.field === f);
+  const lines = (ps) => ps.map((p) => ({ v: p.level, msg: `${p.line ? `TASK.md:${p.line} ` : ''}${p.msg}. Fix: ${p.fix}` }));
+  out.push(...(about('title').length ? lines(about('title')) : [{ v: 'PASS', msg: `title: ${t.title.slice(0, 80)}` }]));
+  out.push(...(about('goal').length ? lines(about('goal')) : [{ v: 'PASS', msg: `Goal: ${t.goal.slice(0, 80)}` }]));
+  out.push(...(about('edits').length ? lines(about('edits')) : [{ v: 'PASS', msg: `Edits: ${t.edits.join(', ')}` }]));
+  out.push(...lines(t.problems.filter((p) => !['title', 'goal', 'edits'].includes(p.field))));
+  if (t.verify && !about('verify').length) out.push({ v: 'PASS', msg: `Verify: ${t.verify.slice(0, 80)}` });
+  // Acceptance criteria of a SPEC.md, when the task has one, are held to the same words.
+  if (specMd != null) {
+    for (const ac of specCriteria(specMd)) {
+      const para = ac.lines.map((x) => x.text.trim()).join(' ');
+      for (const { n, text } of ac.lines) for (const h of vagueHits(text, para)) out.push({ v: 'FAIL', msg: `SPEC.md:${n} vague word "${h.word}" in ${ac.id}. Fix: ${h.fix}` });
+    }
+  }
+  return out;
+}
+
+function ready(dir) {
+  return readyProblems(read(join(dir, 'TASK.md')), read(join(dir, 'SPEC.md')));
+}
 
 function story(dir) {
   const t = read(join(dir, 'STORY.md'));
@@ -242,7 +306,7 @@ function implement(dir, step, done, root) {
 }
 
 export function check(dir, stage, { step, done, root = process.env.FLOW_ROOT || process.cwd() } = {}) {
-  const fn = { story, spec, plan, verify }[stage];
+  const fn = { ready, story, spec, plan, verify }[stage];
   if (fn) return fn(dir);
   if (stage === 'implement') return implement(dir, step, done, root);
   return null;
@@ -255,11 +319,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const done = a.includes('--done');
   const [dir, stage] = a.filter((x) => x !== '--done');
   if (!dir || !existsSync(dir) || (stage === 'implement' && !done && !Number.isInteger(step))) {
-    console.log('usage: flow-check.mjs <task-dir> story|spec|plan|verify   |   <task-dir> implement --step N | --done');
+    console.log('usage: flow-check.mjs <task-dir> ready|story|spec|plan|verify   |   <task-dir> implement --step N | --done');
     process.exit(2);
   }
   const lines = check(resolve(dir), stage, { step, done });
-  if (!lines) { console.log(`unknown stage ${stage}: story, spec, plan, implement, verify`); process.exit(2); }
+  if (!lines) { console.log(`unknown stage ${stage}: ready, story, spec, plan, implement, verify`); process.exit(2); }
   for (const l of lines) console.log(`${l.v.padEnd(10)} ${l.msg}`);
   const v = verdict(lines);
   console.log(`${stage}: ${v}`);

@@ -1,0 +1,19 @@
+diff --git a/src/util.mjs b/src/util.mjs
+index 1111111..2222222 100644
+--- a/src/util.mjs
++++ b/src/util.mjs
+@@ -1,2 +1,6 @@
+ import test from 'node:test';
++test.only ('sum', () => {});
++test('focused', { only: true }, () => {});
++fdescribe('suite', () => {});
++// a comment may name test.only( without a flag
++model.fit(data);
+diff --git a/web/login.e2e.ts b/web/login.e2e.ts
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/web/login.e2e.ts
+@@ -0,0 +1,2 @@
++xit('logs in', () => {});
++it.skip ('logs out', () => {});

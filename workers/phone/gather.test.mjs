@@ -110,6 +110,9 @@ rmSync(msgFile, { force: true });
 execFileSync('bash', [join(ROOT, 'workers/phone/delegate.sh'), '--no-gather', 'gather-test', 'add a --quiet flag to workers/phone/job.sh'], { cwd: ROOT, env, encoding: 'utf8' });
 const plain = existsSync(msgFile) ? readFileSync(msgFile, 'utf8') : '';
 check('delegate.sh --no-gather sends the task without a brief', plain.startsWith('Your task:') && !plain.includes('## Code and tests'));
+execFileSync('bash', [join(ROOT, 'workers/phone/delegate.sh'), '--no-gather', 'gather-test', 'x'], { cwd: ROOT, env: { ...env, QUEUE_WORKTREE: tmp }, encoding: 'utf8' });
+const wtArgv = existsSync(argvFile) ? readFileSync(argvFile, 'utf8') : '';
+check('delegate.sh started by the queue opens the session in the task worktree', wtArgv.includes(`launch ${tmp} `), wtArgv.slice(0, 200));
 
 rmSync(tmp, { recursive: true, force: true });
 console.log(failed ? `gather test: ${failed} failed` : 'gather test: all passed');

@@ -9,6 +9,10 @@ jobs:
   evals:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # This runner is supposed to have the OS wall of factory/sealed.mjs, so a missing wall fails the sealed checks
+    # instead of turning them into refusal-path checks (factory/wall-case.mjs).
+    env:
+      SEALED_REQUIRE_WALL: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -16,6 +20,15 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      # The wall on Linux is bubblewrap (not in the runner image). Ubuntu 24.04 lets AppArmor refuse unprivileged user
+      # namespaces, which bwrap needs; the sysctl lifts that on this throwaway runner (absent on older kernels: ignored).
+      # off --check then proves read, list, copy and write are refused inside the wall before any eval relies on it.
+      - name: OS wall for the sealed cases
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --version
+          SEALED_DIR="$(mktemp -d)/s" node factory/sealed.mjs off --check
       - name: Harness evals
         run: node tools/eval.mjs evals/harness.jsonl --out eval-report.json
       - name: Decision records are valid

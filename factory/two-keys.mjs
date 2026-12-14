@@ -2,7 +2,7 @@
 // Two keys. A version of a subject (an agent's folder, a
 // skill's folder) is one fingerprint over all its files. A candidate goes live only when BOTH keys name exactly that
 // fingerprint: a recorded check result with no everyday and no sealed failure (written by factory/sealed.mjs into the
-// sealed folder), and a person's approval (typed in a terminal or given on the phone). Results and approvals live in the
+// sealed folder; a sealed command run counts only when it ran through the OS wall, never one marked walled:false), and a person's approval (typed in a terminal or given on the phone). Results and approvals live in the
 // sealed folder, so an agent started through `sealed.mjs off` can neither write its own pass nor its own approval.
 // Every key line is signed (HMAC-SHA256) with <sealed>/keys/.secret (0600, made on first use) and checked field by field
 // when read: a line appended by hand, or by a process that cannot read the secret, is not a key.
@@ -72,7 +72,8 @@ const isFp = (v) => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v);
 const isAt = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) && !Number.isNaN(Date.parse(v));
 const isCount = (c) => c && typeof c === 'object' && Number.isInteger(c.passed) && Number.isInteger(c.total) && c.passed >= 0 && c.passed <= c.total;
 /** A result line counts only with every field in shape and a valid signature. */
-export const validResult = (key, r) => Boolean(r) && isFp(r.fp) && isAt(r.at) && isCount(r.everyday) && isCount(r.sealed) && macOk(key, r);
+export const validResult = (key, r) => Boolean(r) && isFp(r.fp) && isAt(r.at) && isCount(r.everyday) && isCount(r.sealed)
+  && (r.walled === undefined || typeof r.walled === 'boolean') && macOk(key, r);
 /** An approval line counts only with fp, at, a named person, how ∈ {terminal, phone} and a valid signature. */
 export const validApproval = (key, a) => Boolean(a) && isFp(a.fp) && isAt(a.at) && typeof a.by === 'string' && a.by.trim().length > 0 && a.by.length <= 100
   && ['terminal', 'phone'].includes(a.how) && macOk(key, a);
@@ -102,7 +103,11 @@ export function recordResult(entry) {
   appendFileSync(join(keysDir(), 'results.jsonl'), JSON.stringify(signed({ at: new Date().toISOString(), ...entry })) + '\n');
 }
 
-const clean = (r) => r && r.sealed?.total > 0 && r.sealed.passed === r.sealed.total && (r.everyday?.passed ?? 0) === (r.everyday?.total ?? 0);
+/** A sealed command run (kind eval) counts as key 1 only when it ran through the wall: without it the code under test
+ *  could read the cases it was judged by. Any result marked walled:false is refused. */
+export const UNWALLED = 'key 1 needs a walled sealed run';
+const unwalled = (r) => r && (r.walled === false || (r.kind === 'eval' && r.walled !== true));
+const clean = (r) => r && !unwalled(r) && r.sealed?.total > 0 && r.sealed.passed === r.sealed.total && (r.everyday?.passed ?? 0) === (r.everyday?.total ?? 0);
 
 export function keys(fp) {
   const key = secret(false);
@@ -146,6 +151,7 @@ function keep(cand, live) {
   if (!live || !existsSync(live) || !statSync(live).isDirectory()) return [2, 'keep needs --live <dir> (the folder the candidate replaces)'];
   const fp = fingerprint(cand);
   const k = keys(fp);
+  if (!k.checks && unwalled(k.result)) return [1, `refused: ${UNWALLED}; the result for ${fp} ran without the OS wall (--unwalled or SEALED_NO_WALL=1)`];
   if (!k.checks) return [1, `refused: no clean check result for ${fp} (${k.result ? `everyday ${k.result.everyday?.passed}/${k.result.everyday?.total}, sealed ${k.result.sealed?.passed}/${k.result.sealed?.total}` : 'no run recorded for this exact version'})`];
   if (!k.approved) return [1, `refused: no person approved ${fp}`];
   const old = fingerprint(live);
@@ -181,7 +187,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   let out;
   try {
     if (cmd !== 'restore' && (!cand || !existsSync(cand))) out = [2, 'usage: two-keys.mjs status|approve|keep <candidate-dir> [...] | restore --live <dir> (see the header of this file)'];
-    else if (cmd === 'status') { const k = keys(fingerprint(cand)); out = [k.checks && k.approved ? 0 : 1, `version ${k.fp}\n  key 1, checks: ${k.checks ? 'yes' : 'no'}${k.result ? ` (everyday ${k.result.everyday?.passed}/${k.result.everyday?.total}, sealed ${k.result.sealed?.passed}/${k.result.sealed?.total}, ${k.result.at})` : ' (no run for this exact version)'}\n  key 2, person: ${k.approved ? `yes (${k.approval.by}, ${k.approval.how}, ${k.approval.at})` : 'no'}${k.ignored ? `\n  ignored: ${k.ignored} key line(s) for this version with a bad shape or signature (not written by this machine's two-keys or sealed run)` : ''}`]; }
+    else if (cmd === 'status') { const k = keys(fingerprint(cand)); out = [k.checks && k.approved ? 0 : 1, `version ${k.fp}\n  key 1, checks: ${k.checks ? 'yes' : 'no'}${k.result ? ` (everyday ${k.result.everyday?.passed}/${k.result.everyday?.total}, sealed ${k.result.sealed?.passed}/${k.result.sealed?.total}, ${k.result.at}${unwalled(k.result) ? `; ${UNWALLED}, this one ran without the wall` : ''})` : ' (no run for this exact version)'}\n  key 2, person: ${k.approved ? `yes (${k.approval.by}, ${k.approval.how}, ${k.approval.at})` : 'no'}${k.ignored ? `\n  ignored: ${k.ignored} key line(s) for this version with a bad shape or signature (not written by this machine's two-keys or sealed run)` : ''}`]; }
     else if (cmd === 'approve') out = approve(cand, by, phone);
     else if (cmd === 'keep') out = keep(cand, live && resolve(live));
     else if (cmd === 'restore') out = live ? restore(resolve(live), list) : [2, 'restore needs --live <dir>'];

@@ -53,6 +53,21 @@ PASS, FAIL, or INCOMPLETE when evidence is missing, which is never read as a pas
 are read, so the skill costs one short description at start. `gated-contract` guards what leaves the machine;
 `task-flow` guards building.
 
+### Queue and review: many short tasks in the morning, one card each in the evening
+
+`tools/queue.mjs` runs the loop around task-flow. You write short tasks (`tasks/<KEY>/TASK.md`: title, Goal, Edits
+globs, Priority); agents take them as slots free up, each in its own worktree; each finished task waits as one review
+card; only you accept.
+```sh
+node tools/queue.mjs add T-1 "Empty password message" --goal "..." --edits "src/login/**"   # draft
+node tools/queue.mjs ready T-1          # ready gate (flow-check) passes → ready; TASK.md is frozen from here
+node tools/queue.mjs pick --slots 2     # from cron: starts ready tasks in .worktrees/<KEY> on branch task/<KEY>
+node /abs/main/tools/queue.mjs done T-1   # the agent: done runs Verify and the card itself → review, else rework
+node tools/queue.mjs review             # your evening table; then accept T-1 or rework T-1 "note" (you type the KEY)
+```
+Agents cannot write a task's status, card or receipt (`hooks/protect-guard.mjs`), and nothing is merged or pushed.
+Statuses, gates, cron line, environment variables and known gaps: [docs/queue.md](docs/queue.md).
+
 ### See it work in 30 seconds
 
 ```bash
@@ -173,7 +188,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `skills/decision-record/` | Writes a decision record when a human makes a binding choice; the agent proposes, only the human accepts |
 | `hooks/outward-guard.mjs` | Autonomy in code. Reads and local edits run alone; push, repo, secret, issue, deploy and HTTP writes ask; irreversible commands are refused. Lexes the command in one pass and sees through wrappers (`sh -c`, `eval`, `$(…)`, `| sh`, quoted or aliased programs, git global options), so it judges what the shell runs, not what a file mentions; an unrecognised wrapper or a command over 20 000 characters asks. MCP tools ask unless their name is read-only; WebFetch asks on data-shaped URLs. The log keeps the decision, a hash and program names, never the command |
 | `hooks/outward-tools.json` | What the guard reads besides its built-in rules: MCP tool-name patterns that ask (send, post, create, delete…) and the hosts a shell or inline-script HTTP write may reach without asking |
-| `hooks/protect-guard.mjs` | The guards protect themselves: file tools and recognised shell writes may not change the hooks, settings, evals, checker scripts, policy tables, approvals, the skill lock and overrides, ticket claims and the runner table, boundary files or `~/.sealed`. A maintainer sets `HARNESS_MAINTAINER=1` before starting Claude Code; settings also ask for these paths as a second layer. Every guard hook fails closed (a missing or crashing script blocks) |
+| `hooks/protect-guard.mjs` | The guards protect themselves: file tools and recognised shell writes may not change the hooks, settings, evals, checker scripts, policy tables, approvals, the skill lock and overrides, ticket claims and the runner table, boundary files, the task queue's state or `~/.sealed`. A maintainer sets `HARNESS_MAINTAINER=1` before starting Claude Code; settings also ask for these paths as a second layer. Every guard hook fails closed (a missing or crashing script blocks) |
 | `hooks/boundary-guard.mjs` | While a task-flow step is active (or a worker has `WORKER_BOUNDARY`), an edit outside the step's `Edits:` globs is refused, by file tools and by recognised shell writes; symlinks are refused; the flow's own state files are never writable; no active step, no effect |
 | `hooks/recheck-stop.mjs` | Before the agent stops, re-fetches the `recheck:` sources of open tasks whose host is listed in `hooks/recheck-hosts.json` (empty by default); blocks (max 3 rounds) when something changed |
 | `hooks/runs-stop.mjs` | When this session's file tools changed files and no run record changed with them, asks once per session for one; off without a `runs/` folder |
@@ -189,8 +204,11 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/approve.mjs` | Approvals that fit one act, key and command (a fingerprint), the policy's `revision` and a time limit (default 15 min); a bumped revision, an expiry or a second use makes it stale. `workers/phone/decide.sh --grant` records one when the owner taps yes |
 | `tools/mutate.mjs` | Mutation tests for the guards (`outward-guard`, its tool table, `policy`, the shipped policy table, `bound-fetch`, `approve`, `outbox`): each mutant weakens one thing in a throwaway copy and runs the evals that exercise that file; a mutant no eval kills fails the run, unless `evals/mutate-allow.json` names it with the reason it is harmless |
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
-| `tools/flow-check.mjs` | The task-flow gates: story has who/what/why/out of scope; AC ids unique, a failure-path AC for a used interface, decisions with reason and alternative, risks covered; every AC has a plan step, each step has Edits and its own Test, one wave never shares a file, dependencies in earlier waves; `implement --step N` waits for dependencies and sets the edit boundary; verify needs every step finished, a result and a cited file per AC, a red/green log that says so, and a review not by the builder. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
+| `tools/flow-check.mjs` | The task-flow gates: ready checks a short TASK.md (title, Goal, Edits inside the repo, every Open answered, no vague words, a `Fix:` per problem); story has who/what/why/out of scope; AC ids unique, a failure-path AC for a used interface, decisions with reason and alternative, risks covered; every AC has a plan step, each step has Edits and its own Test, one wave never shares a file, dependencies in earlier waves; `implement --step N` waits for dependencies and sets the edit boundary; verify needs every step finished, a result and a cited file per AC, a red/green log that says so, and a review not by the builder. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
+| `tools/review-card.mjs` | One review page per task (`REVIEW-CARD.md`): title, Goal, each AC with its result and cited file, `git diff --stat`, commits and risk flags (lockfile, new dependency or a version range, workflow, migration, outside Edits; a guard, tool or eval change outside Edits, a changed `./verify`, a deleted or renamed-away test or an added `.only(`/`.skip(`/`fit(` blocks). Edits come from `--task` (the snapshot frozen at ready). Exit 0 only when flow-check verify passes, the verify receipt matches the tree (`--verify-args` names the command), nothing is uncommitted, the branch has a commit and nothing blocks; else 1 and the card starts `NOT FOR REVIEW` with every reason |
+| `tools/queue.mjs` | The queue-and-review loop: tasks go draft → ready (flow-check gate) → started (a free slot, no overlapping Edits, its own worktree and branch) → review (done runs the frozen Verify and the review card itself) or rework → accepted, sent back or blocked only by a person at a terminal; every transition logged |
 | `tools/evidence-check.mjs` | Fails a task note or report whose `Shown by:` / `Seen:` cites a file that is missing or empty, or cites none |
+| `tools/verify-run.mjs` | Verify receipt bound to the exact tree: runs a task's verify commands (`--`, `<task-dir>/VERIFY` lines, or `./verify`) with output only in log files, kills each command's process group, hashes the working tree (seeded from HEAD; untracked in, untracked ignored out) in a temporary index before and after, writes `log/verify-receipt.json` with its source and the VERIFY or `./verify` sha256; `check` (or `receiptProblem()`) refuses a failed command, a changed log, a command that edited the tree, a process left running, a changed verify source, a `--` command when the task has its own, a dirty submodule, or a tree that moved since (`--expect-args -- <cmd>` for a trusted caller) |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |
 | `tools/runs.mjs` | Run records in `runs/`: the handoff another session resumes from (Goal = first prompt with key shapes hidden, Progress, Log, Verification, Open ends). `check` validates them; `used` counts the `Used:` lines per `KEEP.md` finding, `--stale <days>` lists the unused ones for the weekly review |
 | `tools/session-text.py` | Claude Code and Codex session logs (subagents included) → plain text, for recall and audits |

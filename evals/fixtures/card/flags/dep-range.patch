@@ -1,0 +1,12 @@
+diff --git a/package.json b/package.json
+index 1111111..2222222 100644
+--- a/package.json
++++ b/package.json
+@@ -3,6 +3,7 @@
+   "version": "1.0.0",
+   "dependencies": {
+-    "left": "1.0.0"
++    "left": "1.0.1",
++    "pad": "^1.2.0"
+   }
+ }
