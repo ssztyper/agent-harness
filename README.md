@@ -157,23 +157,69 @@ pressure. This harness moves each important behaviour to the cheapest layer that
 ## Architecture
 
 ```mermaid
-flowchart LR
-  H([Human]) -- approves outward actions --> G
-  subgraph Main["Main agent (laptop)"]
-    S[gated-contract skill<br/>Read → Plan → Outward → Submit]
-    G[outward-guard hook<br/>alone · ask · never]
-    R[recheck Stop hook]
+flowchart TB
+  H([Human<br/>terminal · phone])
+
+  subgraph Main["Main agent session · Claude Code (Codex through hooks/adapt.mjs)"]
+    SK["Skills<br/>gated-contract · task-flow · decision-record"]
+    PRE["PreToolUse hooks, fail closed<br/>outward-guard · protect-guard<br/>boundary-guard · skill-gate"]
+    POST["PostToolUse<br/>after-edit: format, lint"]
+    STOP["Stop hooks<br/>recheck-stop · runs-stop"]
   end
-  S -- brief + one MCP link --> W1[Local worker<br/>headless agent]
-  S -- brief + one MCP link --> W2[CI worker<br/>another network]
-  W1 -- RESULT.json + receipt --> S
-  W2 -- artifact --> S
-  S -- submit --> X[(External checker)]
-  X -- refusal --> S
-  S -- snag → rule --> E[evals/harness.jsonl]
-  C[[Weekly review agent<br/>cron, always-on box]] -- proposal --> H
-  E --> C
-  G -.->|"log/autonomy.jsonl"| H
+
+  subgraph Flow["Task flow and queue"]
+    T["tasks/KEY/TASK.md<br/>task-file.mjs"] --> FC["flow-check.mjs<br/>ready · story · spec · plan · implement · verify"]
+    FC --> Q["queue.mjs<br/>draft → ready → started → review"]
+    Q --> WT["own worktree + branch"]
+    WT --> VR["verify-run.mjs<br/>receipt bound to the tree"]
+    VR --> RC["review-card.mjs<br/>one page per task"]
+  end
+
+  subgraph Workers["Workers: a brief + one MCP link"]
+    W1["local headless agent"]
+    W2["CI worker<br/>another network"]
+    W3["phone box<br/>delegate · decide · job · gather"]
+  end
+
+  subgraph Factory["factory/"]
+    F1["split · lab<br/>critic · memories"]
+    F2["Domain Agents<br/>domain-check · trainer"]
+    F3["sealed cases behind an OS wall<br/>two-keys release"]
+    F4["events · ambient jobs<br/>lab-suggest"]
+  end
+
+  subgraph Build["For agents you build"]
+    B1["policy.mjs · approve.mjs"]
+    B2["outbox.mjs · bound-fetch.mjs"]
+    B3["claim.mjs + runner.json"]
+  end
+
+  subgraph Evidence["Evidence and self-improvement"]
+    E["evals/harness.jsonl<br/>eval.mjs · eval-scope · mutate"]
+    CK["redgreen · evidence-check · records-check<br/>doc-check · prepush.sh"]
+    RN["runs.mjs · session-text.py<br/>context-audit.mjs"]
+    REV[["harness-review.sh<br/>weekly cron, proposes only"]]
+  end
+
+  X[(External checker)]
+  L[("log/<br/>autonomy · ambient · decisions")]
+
+  H -- "yes for one outward action" --> PRE
+  H -- "accept · send back · block" --> Q
+  RC -- "evening review" --> H
+  SK --> FC
+  FC -- "implement --step N sets Edits" --> PRE
+  SK -- brief --> Workers
+  Workers -- "RESULT.json · receipt · artifact" --> SK
+  SK -- submit --> X
+  X -- refusal --> SK
+  SK -- "snag → rule + eval" --> E
+  E --> REV
+  REV -- proposal --> H
+  Factory -- "results; sends nothing alone" --> H
+  W3 -- "tap yes → approval" --> B1
+  PRE -.-> L
+  F4 -.-> L
 ```
 
 Details: [docs/architecture.md](docs/architecture.md) · decisions: [docs/decisions/](docs/decisions/) ·
@@ -196,6 +242,9 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `hooks/skill-gate.mjs` | Skills from outside stay as locked: a locked skill whose files changed is refused (an unreadable lock refuses too), the project's override for it (`.claude/skill-overrides/<name>.md`) reaches the model with the skill, and a session starts with a line naming changed skills |
 | `hooks/adapt.mjs` | Thin adapter: Codex's hook JSON in, the core hooks run unchanged with the matchers from `.claude/settings.json`, Codex's answer out (`apply_patch` split per file, ask → deny, a hook that did not run blocks) |
 | `tools/eval.mjs` | Dependency-free eval runner: shell cases, checks (exit, contains, absent, regex, byte limits, JSON paths), JSON report, `--baseline` → fixed / regressed, `--repeat k` → pass only when all k runs pass (flaky cases named), INCOMPLETE apart from FAIL when a case's evidence did not run (exit 3, or `incomplete_if`), exit 3 when nothing failed, behaviour vs text case count; `--since <ref>` runs only the cases a change can reach (scope from the files a case names and every file they reference, or `touches`; a file no case names, or a runner change, runs all), `--list` says why |
+| `tools/eval-scope.mjs` | Which eval cases a change can reach, for `eval.mjs --since` and `--list`; a case with no scope always runs |
+| `tools/doc-check.mjs` | Docs stay small and true: word cap on `CLAUDE.md`, skill description cap, every path a doc names exists |
+| `tools/prepush.sh` | What CI will see: a fresh clone, the evals under sh and dash, the doc check and an install into an empty project; never pushes |
 | `tools/skill-lock.mjs` | Pins skills taken from outside: `add` copies one from a folder you fetched and records its file hashes in a lock file (`skills.lock.json` in `.claude/`), `check` names what changed, `update` shows the file changes and refuses while the installed copy has local edits, which belong in the override |
 | `tools/claim.mjs` | Ticket claims for agents that work tickets alone: one holder per ticket under a lock, states as labels (ready, in-progress, qa, merge-queue, done, claim-reset, needs-human), tries capped within a time window, claims and CI waits that expire, a ticket by someone outside the team never claimed, QA approval only by someone other than the agent, and merge alone only when a named tier in `templates/runner.json` fits |
 | `tools/policy.mjs` | Autonomy for agents you build: a JSON table of acts → alone / ask / never; an unknown act asks and a guessed act never runs alone. Module and CLI; example in `templates/policy.json` |
@@ -204,6 +253,7 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/approve.mjs` | Approvals that fit one act, key and command (a fingerprint), the policy's `revision` and a time limit (default 15 min); a bumped revision, an expiry or a second use makes it stale. `workers/phone/decide.sh --grant` records one when the owner taps yes |
 | `tools/mutate.mjs` | Mutation tests for the guards (`outward-guard`, its tool table, `policy`, the shipped policy table, `bound-fetch`, `approve`, `outbox`): each mutant weakens one thing in a throwaway copy and runs the evals that exercise that file; a mutant no eval kills fails the run, unless `evals/mutate-allow.json` names it with the reason it is harmless |
 | `tools/records-check.mjs` | Validates decision records: title, Status (`proposed`, `accepted`, `superseded by N` to a record that exists), Date, Context, Decision, Consequences |
+| `tools/task-file.mjs` | One TASK.md parser for flow-check ready, the queue and the review card, so the field the gate checked is the field the queue acts on |
 | `tools/flow-check.mjs` | The task-flow gates: ready checks a short TASK.md (title, Goal, Edits inside the repo, every Open answered, no vague words, a `Fix:` per problem); story has who/what/why/out of scope; AC ids unique, a failure-path AC for a used interface, decisions with reason and alternative, risks covered; every AC has a plan step, each step has Edits and its own Test, one wave never shares a file, dependencies in earlier waves; `implement --step N` waits for dependencies and sets the edit boundary; verify needs every step finished, a result and a cited file per AC, a red/green log that says so, and a review not by the builder. Exit 0 PASS, 1 FAIL, 3 INCOMPLETE |
 | `tools/review-card.mjs` | One review page per task (`REVIEW-CARD.md`): title, Goal, each AC with its result and cited file, `git diff --stat`, commits and risk flags (lockfile, new dependency or a version range, workflow, migration, outside Edits; a guard, tool or eval change outside Edits, a changed `./verify`, a deleted or renamed-away test or an added `.only(`/`.skip(`/`fit(` blocks). Edits come from `--task` (the snapshot frozen at ready). Exit 0 only when flow-check verify passes, the verify receipt matches the tree (`--verify-args` names the command), nothing is uncommitted, the branch has a commit and nothing blocks; else 1 and the card starts `NOT FOR REVIEW` with every reason |
 | `tools/queue.mjs` | The queue-and-review loop: tasks go draft → ready (flow-check gate) → started (a free slot, no overlapping Edits, its own worktree and branch) → review (done runs the frozen Verify and the review card itself) or rework → accepted, sent back or blocked only by a person at a terminal; every transition logged |
@@ -211,10 +261,12 @@ real failures and the rules they produced: [docs/case-studies.md](docs/case-stud
 | `tools/verify-run.mjs` | Verify receipt bound to the exact tree: runs a task's verify commands (`--`, `<task-dir>/VERIFY` lines, or `./verify`) with output only in log files, kills each command's process group, hashes the working tree (seeded from HEAD; untracked in, untracked ignored out) in a temporary index before and after, writes `log/verify-receipt.json` with its source and the VERIFY or `./verify` sha256; `check` (or `receiptProblem()`) refuses a failed command, a changed log, a command that edited the tree, a process left running, a changed verify source, a `--` command when the task has its own, a dirty submodule, or a tree that moved since (`--expect-args -- <cmd>` for a trusted caller) |
 | `tools/redgreen.mjs` | Proves an agent-written test catches the bug: red on base on an assertion (not a syntax error), green with the fix |
 | `tools/runs.mjs` | Run records in `runs/`: the handoff another session resumes from (Goal = first prompt with key shapes hidden, Progress, Log, Verification, Open ends). `check` validates them; `used` counts the `Used:` lines per `KEEP.md` finding, `--stale <days>` lists the unused ones for the weekly review |
+| `tools/context-audit.mjs` | What a session loads before the first word (memory files, skill and agent descriptions, MCP tool definitions), by source and size, largest first |
 | `tools/session-text.py` | Claude Code and Codex session logs (subagents included) → plain text, for recall and audits |
 | `workers/ci-worker/` | Run one headless worker in GitHub Actions with only its MCP link, bring the artifact home, delete secrets, runs and artifacts after |
 | `workers/phone/` | Delegate a task to an always-on box as its own session and decide from your phone: `delegate.sh` (a session you can jump into), `decide.sh` (buttons, logged), `job.sh` (one live row for a long run), `gather.mjs` (a sourced context brief and `rules.md` in front of each task). See [workers/phone/README.md](workers/phone/README.md) |
 | `schedules/harness-review.sh` | Ambient self-improvement: weekly cron runs the evals, a read-only agent reads recent failures and proposes rules to add, merge or remove — each with an eval case; it edits nothing |
+| `schedules/stream-view.mjs` | A headless `claude -p` stream-json run as short masked lines for a tmux pane, raw stream kept in a file; `schedules/ambient.cron.example` starts ambient jobs |
 | `factory/` | A small software factory around one focused conversation: `/split` (fork Main into a pane), `/lab` (black-box checks in an isolated tmux lab, quotes verified against the screen), `/agent` (a supporting agent such as the Critic or Memories beside Main, fed by a hook, sending nothing by itself; `keep` saves a memory to KEEP.md), `climb` (same expectations per model, keep the cheapest passing), Domain Agents and events, sealed cases behind an OS wall run on every change, `two-keys` (a version goes live only with a clean result and a person's approval for that exact fingerprint, old version saved), and `lab suggest` (the next agent from repeated friction, pointers checked; builds nothing). See [factory/README.md](factory/README.md) |
 | `templates/` | `CLAUDE.md` (project instructions where every boundary carries its reason), `policy.json`, `runner.json` (claims, tries and automerge tiers for a ticket runner), `secret-hosts.json`, `decision-record.md`, `RUN.md` (a run record), `codex-hooks.json` (the guards wired for Codex), `ROLE.md` (an agent role with startup reads of fresh facts), `SYSTEM-DIFF.md` (what changed, before/after evidence, merge danger, what was not checked) |
 | `evals/harness.jsonl` | One case per rule or tool behaviour (`node tools/eval.mjs` prints the count) covering the guard (and a promise table, `evals/fixtures/guard/table.mjs`, one row per command each rule names), approvals, red/green, the runner, the policy table, bound secrets, the outbox, records and evidence checks, log parsing, the written rules, and a secret scan |
